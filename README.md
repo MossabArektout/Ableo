@@ -87,3 +87,20 @@ python -m locator results/scan.json --repo test-site        # saves results/loca
 - **Honest:** every match has a confidence (high, medium, low, none) and its reasons. If nothing specific matches (third-party widget, CMS content), it says "not found" instead of guessing.
 - **Grouped:** `locations` lists each source line once, e.g. 3 product cards = 1 line to fix.
 - **Scale:** tested on a generated repo with 3,000 files and 123,000 elements: 3 s to index, a few ms per issue with a unique clue.
+
+## Fixer
+
+Claude fixes each located issue using tools. One conversation per source line (3 product cards = 1 fix).
+
+```powershell
+python -m fixer results/located.json --repo test-site --dry-run          # see the plan and the exact prompt, no API call
+python -m fixer results/located.json --repo test-site --family name      # fix one family
+python -m fixer results/located.json --repo test-site --limit 3          # try it cheaply
+```
+
+- **Tools Claude can call:** Anthropic's predefined **text editor** tool (`view`, `str_replace`, `insert`, `create`), plus two Ableo tools: `search_code` and `flag_issue` (only when the code truly can't fix it). Predefined tools are used wherever one fits, because Claude is trained on them.
+- **Safe:** tools only read source files inside the repo (never `.env` or keys) and write to an in-memory copy. **The repo is never changed**; the output is a diff.
+- **Input per task:** the issue, its location and confidence from the locator, and the fix strategy from `fixer/rules.json`.
+- **Output** (`results/fixes/`): `fixes.json` (status per location: fixed / flagged / failed, summary, tool calls, tokens, cost), one `.patch` per fix, and `all.patch`.
+- **Model:** Claude Opus 5.5 (`--model`), effort `medium` (`--effort`), max 12 turns per location, prompt caching for the system prompt and tools, and server-side fallback if a request is declined (`--no-fallbacks` to turn it off).
+- **Credentials:** `ant auth login`, or `ANTHROPIC_API_KEY=...` in `.env`.
