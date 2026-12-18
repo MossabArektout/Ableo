@@ -31,3 +31,43 @@ python -m scanner --help
 Report (`results/scan.json`): `summary` (counts by impact and rule), `pages` (status per page), `issues` (rule, impact, WCAG criteria, html, selector, pages, help link).
 
 Tests: `python -m unittest discover -s tests -t .` (the integration test needs the test site running on localhost:3000).
+
+## What Ableo fixes
+
+Ableo has a decision for **all 100 axe-core rules** (axe 4.14.1). The full list, with the fix strategy for each rule, is in [`fixer/rules.json`](fixer/rules.json).
+
+**The rule: fix everything the AI can fix. Flag only what it truly cannot.**
+
+| Decision | Rules | What happens in the PR |
+|---|---|---|
+| **Fix** | 71 | Fixed, verified by re-scanning. |
+| **Fix + visual check** | 25 | Fixed and verified, but the fix changes how the page looks (colors, headings, layout), so the PR asks for a quick look. |
+| **Flag** | 4 | Not fixed. Listed with the reason. |
+
+### Fix, by family (built in this order)
+
+1. **Name**: give elements an accessible name or text alternative. `image-alt`, `input-image-alt`, `svg-img-alt`, `role-img-alt`, `area-alt`, `object-alt`, `image-redundant-alt`, `button-name`, `input-button-name`, `link-name`, `summary-name`, `frame-title`, `frame-title-unique`, `aria-command-name`, `aria-input-field-name`, `aria-toggle-field-name`, `aria-meter-name`, `aria-progressbar-name`, `aria-tooltip-name`, `aria-treeitem-name`, `aria-dialog-name`, `aria-tab-name`, `label-content-name-mismatch`
+2. **Forms**: `label`, `select-name`, `form-field-multiple-labels`, `label-title-only`*, `autocomplete-valid`
+3. **Page**: `html-has-lang`, `html-lang-valid`, `html-xml-lang-mismatch`, `valid-lang`, `document-title`, `bypass`, `skip-link`, `duplicate-id-aria`, `meta-viewport`*, `meta-viewport-large`*, `meta-refresh`*, `meta-refresh-no-exceptions`*
+4. **ARIA**: `aria-allowed-attr`, `aria-allowed-role`, `aria-braille-equivalent`, `aria-conditional-attr`, `aria-deprecated-role`, `aria-hidden-body`, `aria-hidden-focus`*, `aria-prohibited-attr`, `aria-required-attr`, `aria-required-children`, `aria-required-parent`, `aria-roles`, `aria-text`, `aria-valid-attr`, `aria-valid-attr-value`, `presentation-role-conflict`, `nested-interactive`*, `focus-order-semantics`, `frame-focusable-content`, `scrollable-region-focusable`, `tabindex`*, `accesskeys`
+5. **Structure**: `empty-heading`*, `heading-order`*, `page-has-heading-one`*, `p-as-heading`*, `region`*, `landmark-one-main`*, `landmark-no-duplicate-main`*, `landmark-no-duplicate-banner`*, `landmark-no-duplicate-contentinfo`*, `landmark-banner-is-top-level`*, `landmark-contentinfo-is-top-level`*, `landmark-main-is-top-level`*, `landmark-unique`, `list`, `listitem`, `definition-list`, `dlitem`, `empty-table-header`, `scope-attr-valid`, `table-duplicate-name`, `table-fake-caption`, `td-has-header`, `td-headers-attr`, `th-has-data-cells`, `identical-links-same-purpose`
+6. **Visual**: `color-contrast`*, `color-contrast-enhanced`*, `link-in-text-block`*, `target-size`*, `css-orientation-lock`*, `avoid-inline-spacing`, `blink`, `marquee`
+7. **Media**: `no-autoplay-audio`
+
+\* = fix + visual check
+
+### Flag (the AI truly cannot fix these)
+
+| Rule | Why |
+|---|---|
+| `video-caption` | Captions must come from what is said in the video. The AI can't hear it. |
+| `server-side-image-map` | The click areas live on the server, not in the page code. |
+| `frame-tested` | Not a page bug: axe couldn't run inside a cross-origin frame. |
+| `hidden-content` | Not a bug: hidden content axe couldn't check. Needs a manual test. |
+
+### When a fixable rule is still flagged
+
+Some single issues get flagged even when their rule is fixable:
+
+- **The code isn't in the repo**: third-party widgets (chat, cookie banners, embeds), CMS content, files in `node_modules`.
+- **The fix didn't verify**: still failing, a new issue appeared, or the build broke, after 2 retries. The PR says what was tried.

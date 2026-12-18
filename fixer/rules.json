@@ -1,0 +1,1252 @@
+{
+  "description": "Ableo's decision for every axe-core rule. action=fix: Ableo fixes it. review=true: fixed, but it changes how the page looks, so the PR asks for a quick visual check. action=flag: the AI truly cannot fix it from the code; listed in the PR with the reason.",
+  "axe_version": "4.14.1",
+  "counts": {
+    "rules": 100,
+    "fix": 96,
+    "fix_with_review": 25,
+    "flag": 4
+  },
+  "rules": [
+    {
+      "rule": "accesskeys",
+      "help": "accesskey attribute value should be unique",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "fix",
+      "family": "aria",
+      "review": false,
+      "strategy": "Make accesskey values unique, or remove them."
+    },
+    {
+      "rule": "area-alt",
+      "help": "Active <area> elements must have alternative text",
+      "wcag": [
+        "2.4.4",
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "name",
+      "review": false,
+      "strategy": "Add alt to each <area> describing where the link goes."
+    },
+    {
+      "rule": "aria-allowed-attr",
+      "help": "Elements must only use supported ARIA attributes",
+      "wcag": [
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "aria",
+      "review": false,
+      "strategy": "Remove ARIA attributes the element's role does not support."
+    },
+    {
+      "rule": "aria-allowed-role",
+      "help": "ARIA role should be appropriate for the element",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "fix",
+      "family": "aria",
+      "review": false,
+      "strategy": "Remove the role, or use the matching native element instead."
+    },
+    {
+      "rule": "aria-braille-equivalent",
+      "help": "aria-braille attributes must have a non-braille equivalent",
+      "wcag": [
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "aria",
+      "review": false,
+      "strategy": "Add the non-braille aria-label / aria-roledescription next to the braille one."
+    },
+    {
+      "rule": "aria-command-name",
+      "help": "ARIA commands must have an accessible name",
+      "wcag": [
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "name",
+      "review": false,
+      "strategy": "Add text or aria-label to the element with a button/link/menuitem role."
+    },
+    {
+      "rule": "aria-conditional-attr",
+      "help": "ARIA attributes must be used as specified for the element's role",
+      "wcag": [
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "aria",
+      "review": false,
+      "strategy": "Remove or correct the ARIA attribute that is not valid for this role/element."
+    },
+    {
+      "rule": "aria-deprecated-role",
+      "help": "Deprecated ARIA roles must not be used",
+      "wcag": [
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "aria",
+      "review": false,
+      "strategy": "Replace the deprecated role with its current equivalent or remove it."
+    },
+    {
+      "rule": "aria-dialog-name",
+      "help": "ARIA dialog and alertdialog nodes should have an accessible name",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "fix",
+      "family": "name",
+      "review": false,
+      "strategy": "Add aria-label or aria-labelledby (pointing at the dialog heading) to the dialog."
+    },
+    {
+      "rule": "aria-hidden-body",
+      "help": "aria-hidden=\"true\" must not be present on the document body",
+      "wcag": [
+        "1.3.1",
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "aria",
+      "review": false,
+      "strategy": "Remove aria-hidden from <body>."
+    },
+    {
+      "rule": "aria-hidden-focus",
+      "help": "ARIA hidden element must not be focusable or contain focusable elements",
+      "wcag": [
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "aria",
+      "review": true,
+      "strategy": "Remove aria-hidden if the content should be visible to screen readers; otherwise make its children unfocusable (tabIndex=-1 / inert)."
+    },
+    {
+      "rule": "aria-input-field-name",
+      "help": "ARIA input fields must have an accessible name",
+      "wcag": [
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "name",
+      "review": false,
+      "strategy": "Add aria-label or aria-labelledby to the ARIA input field."
+    },
+    {
+      "rule": "aria-meter-name",
+      "help": "ARIA meter nodes must have an accessible name",
+      "wcag": [
+        "1.1.1"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "name",
+      "review": false,
+      "strategy": "Add aria-label to the meter."
+    },
+    {
+      "rule": "aria-progressbar-name",
+      "help": "ARIA progressbar nodes must have an accessible name",
+      "wcag": [
+        "1.1.1"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "name",
+      "review": false,
+      "strategy": "Add aria-label to the progress bar."
+    },
+    {
+      "rule": "aria-prohibited-attr",
+      "help": "Elements must only use permitted ARIA attributes",
+      "wcag": [
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "aria",
+      "review": false,
+      "strategy": "Remove the prohibited ARIA attribute (often aria-label on a div/span: give it a role or move the text)."
+    },
+    {
+      "rule": "aria-required-attr",
+      "help": "Required ARIA attributes must be provided",
+      "wcag": [
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "aria",
+      "review": false,
+      "strategy": "Add the required ARIA attribute for the role, e.g. aria-checked on role=\"checkbox\"."
+    },
+    {
+      "rule": "aria-required-children",
+      "help": "Certain ARIA roles must contain particular children",
+      "wcag": [
+        "1.3.1"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "aria",
+      "review": false,
+      "strategy": "Add the required child roles, or fix the parent role."
+    },
+    {
+      "rule": "aria-required-parent",
+      "help": "Certain ARIA roles must be contained by particular parents",
+      "wcag": [
+        "1.3.1"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "aria",
+      "review": false,
+      "strategy": "Wrap the element in the required parent role, or fix its role."
+    },
+    {
+      "rule": "aria-roles",
+      "help": "ARIA roles used must conform to valid values",
+      "wcag": [
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "aria",
+      "review": false,
+      "strategy": "Fix the role to a valid ARIA role, or remove it."
+    },
+    {
+      "rule": "aria-tab-name",
+      "help": "ARIA tab nodes must have an accessible name",
+      "wcag": [
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "name",
+      "review": false,
+      "strategy": "Add text or aria-label to the tab."
+    },
+    {
+      "rule": "aria-text",
+      "help": "\"role=text\" should have no focusable descendants",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "fix",
+      "family": "aria",
+      "review": false,
+      "strategy": "Remove role=\"text\" from the element that contains focusable children."
+    },
+    {
+      "rule": "aria-toggle-field-name",
+      "help": "ARIA toggle fields must have an accessible name",
+      "wcag": [
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "name",
+      "review": false,
+      "strategy": "Add aria-label or aria-labelledby to the ARIA toggle (checkbox, switch...)."
+    },
+    {
+      "rule": "aria-tooltip-name",
+      "help": "ARIA tooltip nodes must have an accessible name",
+      "wcag": [
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "name",
+      "review": false,
+      "strategy": "Add text or aria-label to the tooltip."
+    },
+    {
+      "rule": "aria-treeitem-name",
+      "help": "ARIA treeitem nodes should have an accessible name",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "fix",
+      "family": "name",
+      "review": false,
+      "strategy": "Add text or aria-label to the treeitem."
+    },
+    {
+      "rule": "aria-valid-attr",
+      "help": "ARIA attributes must conform to valid names",
+      "wcag": [
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "aria",
+      "review": false,
+      "strategy": "Fix the misspelled ARIA attribute name, e.g. aria-labeledby -> aria-labelledby."
+    },
+    {
+      "rule": "aria-valid-attr-value",
+      "help": "ARIA attributes must conform to valid values",
+      "wcag": [
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "aria",
+      "review": false,
+      "strategy": "Fix the ARIA value, e.g. aria-expanded=\"yes\" -> \"true\", or point idrefs at existing ids."
+    },
+    {
+      "rule": "autocomplete-valid",
+      "help": "autocomplete attribute must be used correctly",
+      "wcag": [
+        "1.3.5"
+      ],
+      "level": "AA",
+      "experimental": false,
+      "action": "fix",
+      "family": "forms",
+      "review": false,
+      "strategy": "Use a valid autocomplete token, e.g. \"phone-number\" -> \"tel\"."
+    },
+    {
+      "rule": "avoid-inline-spacing",
+      "help": "Inline text spacing must be adjustable with custom stylesheets",
+      "wcag": [
+        "1.4.12"
+      ],
+      "level": "AA",
+      "experimental": false,
+      "action": "fix",
+      "family": "visual",
+      "review": false,
+      "strategy": "Remove !important from inline line-height/letter-spacing/word-spacing."
+    },
+    {
+      "rule": "blink",
+      "help": "<blink> elements are deprecated and must not be used",
+      "wcag": [
+        "2.2.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "visual",
+      "review": false,
+      "strategy": "Replace <blink> with a normal element (no blinking)."
+    },
+    {
+      "rule": "button-name",
+      "help": "Buttons must have discernible text",
+      "wcag": [
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "name",
+      "review": false,
+      "strategy": "Add visible text or aria-label describing the action, e.g. aria-label=\"Open menu\"."
+    },
+    {
+      "rule": "bypass",
+      "help": "Page must have means to bypass repeated blocks",
+      "wcag": [
+        "2.4.1"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "page",
+      "review": false,
+      "strategy": "Add a 'Skip to main content' link as the first focusable element, pointing at <main id>."
+    },
+    {
+      "rule": "color-contrast",
+      "help": "Elements must meet minimum color contrast ratio thresholds",
+      "wcag": [
+        "1.4.3"
+      ],
+      "level": "AA",
+      "experimental": false,
+      "action": "fix",
+      "family": "visual",
+      "review": true,
+      "strategy": "Change the text or background color to reach 4.5:1 (3:1 for large text), closest to the original color."
+    },
+    {
+      "rule": "color-contrast-enhanced",
+      "help": "Elements must meet enhanced color contrast ratio thresholds",
+      "wcag": [
+        "1.4.6"
+      ],
+      "level": "AAA",
+      "experimental": false,
+      "action": "fix",
+      "family": "visual",
+      "review": true,
+      "strategy": "Change the colors to reach 7:1 (4.5:1 for large text), closest to the original."
+    },
+    {
+      "rule": "css-orientation-lock",
+      "help": "CSS Media queries must not lock display orientation",
+      "wcag": [
+        "1.3.4"
+      ],
+      "level": "AA",
+      "experimental": true,
+      "action": "fix",
+      "family": "visual",
+      "review": true,
+      "strategy": "Remove the CSS that locks the page to portrait or landscape."
+    },
+    {
+      "rule": "definition-list",
+      "help": "<dl> elements must only directly contain properly-ordered <dt> and <dd> groups, <script>, <template> or <div> elements",
+      "wcag": [
+        "1.3.1"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "structure",
+      "review": false,
+      "strategy": "Keep only <dt>/<dd> groups (or <div> wrappers) inside <dl>."
+    },
+    {
+      "rule": "dlitem",
+      "help": "<dt> and <dd> elements must be contained by a <dl>",
+      "wcag": [
+        "1.3.1"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "structure",
+      "review": false,
+      "strategy": "Wrap <dt>/<dd> in a <dl>."
+    },
+    {
+      "rule": "document-title",
+      "help": "Documents must have <title> element to aid in navigation",
+      "wcag": [
+        "2.4.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "page",
+      "review": false,
+      "strategy": "Add a descriptive <title> (Next.js: metadata.title)."
+    },
+    {
+      "rule": "duplicate-id-aria",
+      "help": "IDs used in ARIA and labels must be unique",
+      "wcag": [
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "page",
+      "review": false,
+      "strategy": "Rename duplicate ids (React: useId()) and update aria/label references."
+    },
+    {
+      "rule": "empty-heading",
+      "help": "Headings should not be empty",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "fix",
+      "family": "structure",
+      "review": true,
+      "strategy": "Add text to the heading, or replace a purely decorative heading with <hr>/<div>."
+    },
+    {
+      "rule": "empty-table-header",
+      "help": "Table header text should not be empty",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "fix",
+      "family": "structure",
+      "review": false,
+      "strategy": "Add text to the <th> (or visually-hidden text), or use <td> if it is not a header."
+    },
+    {
+      "rule": "focus-order-semantics",
+      "help": "Elements in the focus order should have an appropriate role",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": true,
+      "action": "fix",
+      "family": "aria",
+      "review": false,
+      "strategy": "Give the focusable element a matching role, or remove its tabindex."
+    },
+    {
+      "rule": "form-field-multiple-labels",
+      "help": "Form field must not have multiple label elements",
+      "wcag": [
+        "3.3.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "forms",
+      "review": false,
+      "strategy": "Keep one <label> for the field; merge the text."
+    },
+    {
+      "rule": "frame-focusable-content",
+      "help": "Frames with focusable content must not have tabindex=-1",
+      "wcag": [
+        "2.1.1"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "aria",
+      "review": false,
+      "strategy": "Remove tabindex=\"-1\" from the frame that has focusable content."
+    },
+    {
+      "rule": "frame-tested",
+      "help": "Frames should be tested with axe-core",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "flag",
+      "reason": "Not a page bug: axe could not run inside this frame (usually a cross-origin embed). The frame must be checked on its own site."
+    },
+    {
+      "rule": "frame-title",
+      "help": "Frames must have an accessible name",
+      "wcag": [
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "name",
+      "review": false,
+      "strategy": "Add a title to the iframe describing its content, e.g. title=\"Map of the shop\"."
+    },
+    {
+      "rule": "frame-title-unique",
+      "help": "Frames must have a unique title attribute",
+      "wcag": [
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "name",
+      "review": false,
+      "strategy": "Make each iframe title unique."
+    },
+    {
+      "rule": "heading-order",
+      "help": "Heading levels should only increase by one",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "fix",
+      "family": "structure",
+      "review": true,
+      "strategy": "Change the heading level so it goes up by one; keep the old look with a class."
+    },
+    {
+      "rule": "hidden-content",
+      "help": "Hidden content on the page should be analyzed",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": true,
+      "action": "flag",
+      "reason": "Not a bug: axe lists hidden content it could not check. Someone has to test it in its visible state."
+    },
+    {
+      "rule": "html-has-lang",
+      "help": "<html> element must have a lang attribute",
+      "wcag": [
+        "3.1.1"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "page",
+      "review": false,
+      "strategy": "Add lang to <html>, e.g. lang=\"en\" (detect the page language)."
+    },
+    {
+      "rule": "html-lang-valid",
+      "help": "<html> element must have a valid value for the lang attribute",
+      "wcag": [
+        "3.1.1"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "page",
+      "review": false,
+      "strategy": "Fix the lang value to a valid code, e.g. \"english\" -> \"en\"."
+    },
+    {
+      "rule": "html-xml-lang-mismatch",
+      "help": "HTML elements with lang and xml:lang must have the same base language",
+      "wcag": [
+        "3.1.1"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "page",
+      "review": false,
+      "strategy": "Make xml:lang match lang, or remove xml:lang."
+    },
+    {
+      "rule": "identical-links-same-purpose",
+      "help": "Links with the same name must have a similar purpose",
+      "wcag": [
+        "2.4.9"
+      ],
+      "level": "AAA",
+      "experimental": false,
+      "action": "fix",
+      "family": "structure",
+      "review": false,
+      "strategy": "Make same-text links go to the same place, or make their text specific (\"Read more about X\")."
+    },
+    {
+      "rule": "image-alt",
+      "help": "Images must have alternative text",
+      "wcag": [
+        "1.1.1"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "name",
+      "review": false,
+      "strategy": "Add alt text that describes the image; alt=\"\" if it is decorative (text next to it says the same)."
+    },
+    {
+      "rule": "image-redundant-alt",
+      "help": "Alternative text of images should not be repeated as text",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "fix",
+      "family": "name",
+      "review": false,
+      "strategy": "Shorten the alt so it does not repeat the text next to it, or use alt=\"\"."
+    },
+    {
+      "rule": "input-button-name",
+      "help": "Input buttons must have discernible text",
+      "wcag": [
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "name",
+      "review": false,
+      "strategy": "Add a value (or aria-label) to the input button."
+    },
+    {
+      "rule": "input-image-alt",
+      "help": "Image buttons must have alternative text",
+      "wcag": [
+        "1.1.1",
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "name",
+      "review": false,
+      "strategy": "Add alt to <input type=\"image\"> describing the action, e.g. alt=\"Subscribe\"."
+    },
+    {
+      "rule": "label",
+      "help": "Form elements must have labels",
+      "wcag": [
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "forms",
+      "review": false,
+      "strategy": "Connect a <label htmlFor> to the input (add an id), or wrap the input in <label>; aria-label if there is no visible text."
+    },
+    {
+      "rule": "label-content-name-mismatch",
+      "help": "Elements must have their visible text as part of their accessible name",
+      "wcag": [
+        "2.5.3"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "name",
+      "review": false,
+      "strategy": "Change aria-label so it starts with / contains the visible text."
+    },
+    {
+      "rule": "label-title-only",
+      "help": "Form elements should have a visible label",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "fix",
+      "family": "forms",
+      "review": true,
+      "strategy": "Replace the title-only name with a visible <label>."
+    },
+    {
+      "rule": "landmark-banner-is-top-level",
+      "help": "Banner landmark should not be contained in another landmark",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "fix",
+      "family": "structure",
+      "review": true,
+      "strategy": "Move the banner <header> out of the other landmark."
+    },
+    {
+      "rule": "landmark-contentinfo-is-top-level",
+      "help": "Contentinfo landmark should not be contained in another landmark",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "fix",
+      "family": "structure",
+      "review": true,
+      "strategy": "Move the page <footer> out of the other landmark."
+    },
+    {
+      "rule": "landmark-main-is-top-level",
+      "help": "Main landmark should not be contained in another landmark",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "fix",
+      "family": "structure",
+      "review": true,
+      "strategy": "Move <main> out of the other landmark."
+    },
+    {
+      "rule": "landmark-no-duplicate-banner",
+      "help": "Document should not have more than one banner landmark",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "fix",
+      "family": "structure",
+      "review": true,
+      "strategy": "Keep one top-level <header>; nested headers inside <article>/<section> are fine."
+    },
+    {
+      "rule": "landmark-no-duplicate-contentinfo",
+      "help": "Document should not have more than one contentinfo landmark",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "fix",
+      "family": "structure",
+      "review": true,
+      "strategy": "Keep one top-level <footer>."
+    },
+    {
+      "rule": "landmark-no-duplicate-main",
+      "help": "Document should not have more than one main landmark",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "fix",
+      "family": "structure",
+      "review": true,
+      "strategy": "Keep one <main>; change the others to <section>/<div>."
+    },
+    {
+      "rule": "landmark-one-main",
+      "help": "Document should have one main landmark",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "fix",
+      "family": "structure",
+      "review": true,
+      "strategy": "Wrap the main content in one <main>."
+    },
+    {
+      "rule": "landmark-unique",
+      "help": "Landmarks should have a unique role or role/label/title (i.e. accessible name) combination",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "fix",
+      "family": "structure",
+      "review": false,
+      "strategy": "Give same-type landmarks unique aria-labels, e.g. two <nav>s."
+    },
+    {
+      "rule": "link-in-text-block",
+      "help": "Links must be distinguishable without relying on color",
+      "wcag": [
+        "1.4.1"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "visual",
+      "review": true,
+      "strategy": "Underline links inside text (or give them 3:1 contrast with the text plus a hover/focus style)."
+    },
+    {
+      "rule": "link-name",
+      "help": "Links must have discernible text",
+      "wcag": [
+        "2.4.4",
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "name",
+      "review": false,
+      "strategy": "Add link text or aria-label describing the destination, e.g. aria-label=\"Instagram\"."
+    },
+    {
+      "rule": "list",
+      "help": "<ul> and <ol> must only directly contain <li>, <script> or <template> elements",
+      "wcag": [
+        "1.3.1"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "structure",
+      "review": false,
+      "strategy": "Make every direct child of <ul>/<ol> an <li> (move wrappers inside the <li>)."
+    },
+    {
+      "rule": "listitem",
+      "help": "<li> elements must be contained in a <ul> or <ol>",
+      "wcag": [
+        "1.3.1"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "structure",
+      "review": false,
+      "strategy": "Wrap the <li> elements in a <ul> or <ol>."
+    },
+    {
+      "rule": "marquee",
+      "help": "<marquee> elements are deprecated and must not be used",
+      "wcag": [
+        "2.2.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "visual",
+      "review": false,
+      "strategy": "Replace <marquee> with static text."
+    },
+    {
+      "rule": "meta-refresh",
+      "help": "Delayed refresh under 20 hours must not be used",
+      "wcag": [
+        "2.2.1"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "page",
+      "review": true,
+      "strategy": "Remove the timed meta refresh; use a server redirect or a link instead."
+    },
+    {
+      "rule": "meta-refresh-no-exceptions",
+      "help": "Delayed refresh must not be used",
+      "wcag": [
+        "2.2.4",
+        "3.2.5"
+      ],
+      "level": "AAA",
+      "experimental": false,
+      "action": "fix",
+      "family": "page",
+      "review": true,
+      "strategy": "Remove the timed meta refresh; use a server redirect or a link instead."
+    },
+    {
+      "rule": "meta-viewport",
+      "help": "Zooming and scaling must not be disabled",
+      "wcag": [
+        "1.4.4"
+      ],
+      "level": "AA",
+      "experimental": false,
+      "action": "fix",
+      "family": "page",
+      "review": true,
+      "strategy": "Remove user-scalable=no and maximum-scale < 2 from the viewport."
+    },
+    {
+      "rule": "meta-viewport-large",
+      "help": "Users should be able to zoom and scale the text up to 500%",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "fix",
+      "family": "page",
+      "review": true,
+      "strategy": "Allow zoom to at least 500% (remove or raise maximum-scale)."
+    },
+    {
+      "rule": "nested-interactive",
+      "help": "Interactive controls must not be nested",
+      "wcag": [
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "aria",
+      "review": true,
+      "strategy": "Move the inner control out of the outer one (e.g. a button inside a link)."
+    },
+    {
+      "rule": "no-autoplay-audio",
+      "help": "<video> or <audio> elements must not play automatically",
+      "wcag": [
+        "1.4.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "media",
+      "review": false,
+      "strategy": "Remove autoplay, or add muted, or add controls to stop the sound."
+    },
+    {
+      "rule": "object-alt",
+      "help": "<object> elements must have alternative text",
+      "wcag": [
+        "1.1.1"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "name",
+      "review": false,
+      "strategy": "Add aria-label, title, or fallback text inside the <object>."
+    },
+    {
+      "rule": "p-as-heading",
+      "help": "Styled <p> elements must not be used as headings",
+      "wcag": [
+        "1.3.1"
+      ],
+      "level": "A",
+      "experimental": true,
+      "action": "fix",
+      "family": "structure",
+      "review": true,
+      "strategy": "Turn the bold/large <p> into a real heading of the right level; keep the look with a class."
+    },
+    {
+      "rule": "page-has-heading-one",
+      "help": "Page should contain a level-one heading",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "fix",
+      "family": "structure",
+      "review": true,
+      "strategy": "Make the main page title an <h1> (or add one)."
+    },
+    {
+      "rule": "presentation-role-conflict",
+      "help": "Elements marked as presentational should be consistently ignored",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "fix",
+      "family": "aria",
+      "review": false,
+      "strategy": "Remove role=\"presentation\"/\"none\" from elements that are focusable or have global ARIA."
+    },
+    {
+      "rule": "region",
+      "help": "All page content should be contained by landmarks",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "fix",
+      "family": "structure",
+      "review": true,
+      "strategy": "Wrap the loose content in the right landmark (<header>, <nav>, <main>, <footer>, <section aria-label>)."
+    },
+    {
+      "rule": "role-img-alt",
+      "help": "[role=\"img\"] and [role=\"image\"] elements must have alternative text",
+      "wcag": [
+        "1.1.1"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "name",
+      "review": false,
+      "strategy": "Add aria-label to the element with role=\"img\"."
+    },
+    {
+      "rule": "scope-attr-valid",
+      "help": "scope attribute should be used correctly",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "fix",
+      "family": "structure",
+      "review": false,
+      "strategy": "Use scope only on <th>, with row/col/rowgroup/colgroup."
+    },
+    {
+      "rule": "scrollable-region-focusable",
+      "help": "Scrollable region must have keyboard access",
+      "wcag": [
+        "2.1.1",
+        "2.1.3"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "aria",
+      "review": false,
+      "strategy": "Add tabIndex={0} plus an aria-label to the scrollable container."
+    },
+    {
+      "rule": "select-name",
+      "help": "Select element must have an accessible name",
+      "wcag": [
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "forms",
+      "review": false,
+      "strategy": "Connect a <label htmlFor> to the <select>, or add aria-label."
+    },
+    {
+      "rule": "server-side-image-map",
+      "help": "Server-side image maps must not be used",
+      "wcag": [
+        "2.1.1"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "flag",
+      "reason": "The click areas are defined on the server. Replacing it needs the server's coordinate map, which is not in the page code."
+    },
+    {
+      "rule": "skip-link",
+      "help": "The skip-link target should exist and be focusable",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "fix",
+      "family": "page",
+      "review": false,
+      "strategy": "Point the skip link at an existing id, or add that id to the target element."
+    },
+    {
+      "rule": "summary-name",
+      "help": "Summary elements must have discernible text",
+      "wcag": [
+        "4.1.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "name",
+      "review": false,
+      "strategy": "Add text inside <summary>."
+    },
+    {
+      "rule": "svg-img-alt",
+      "help": "<svg> elements with an img or image role must have alternative text",
+      "wcag": [
+        "1.1.1"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "name",
+      "review": false,
+      "strategy": "Add aria-label or a <title> child to the <svg role=\"img\">."
+    },
+    {
+      "rule": "tabindex",
+      "help": "Elements should not have tabindex greater than zero",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "fix",
+      "family": "aria",
+      "review": true,
+      "strategy": "Remove positive tabIndex values (use 0 or none) and keep the DOM order logical."
+    },
+    {
+      "rule": "table-duplicate-name",
+      "help": "Tables should not have the same summary and caption",
+      "wcag": [],
+      "level": "best-practice",
+      "experimental": false,
+      "action": "fix",
+      "family": "structure",
+      "review": false,
+      "strategy": "Make the <caption> and summary different, or remove summary."
+    },
+    {
+      "rule": "table-fake-caption",
+      "help": "Data or header cells must not be used to give caption to a data table.",
+      "wcag": [
+        "1.3.1"
+      ],
+      "level": "A",
+      "experimental": true,
+      "action": "fix",
+      "family": "structure",
+      "review": false,
+      "strategy": "Replace the caption-like first row with a real <caption>."
+    },
+    {
+      "rule": "target-size",
+      "help": "All touch targets must be 24px large, or leave sufficient space",
+      "wcag": [
+        "2.5.8"
+      ],
+      "level": "AA",
+      "experimental": false,
+      "action": "fix",
+      "family": "visual",
+      "review": true,
+      "strategy": "Make the touch target at least 24x24px (padding/min-size), or add space around it."
+    },
+    {
+      "rule": "td-has-header",
+      "help": "Non-empty <td> elements in larger <table> must have an associated table header",
+      "wcag": [
+        "1.3.1"
+      ],
+      "level": "A",
+      "experimental": true,
+      "action": "fix",
+      "family": "structure",
+      "review": false,
+      "strategy": "Add <th> headers (with scope) for the data cells."
+    },
+    {
+      "rule": "td-headers-attr",
+      "help": "Table cell headers attributes must refer to other <th> elements in the same table",
+      "wcag": [
+        "1.3.1"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "structure",
+      "review": false,
+      "strategy": "Point the headers attribute at <th> ids in the same table."
+    },
+    {
+      "rule": "th-has-data-cells",
+      "help": "Table headers in a data table must refer to data cells",
+      "wcag": [
+        "1.3.1"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "fix",
+      "family": "structure",
+      "review": false,
+      "strategy": "Remove or fix the <th> that has no data cells, or add scope."
+    },
+    {
+      "rule": "valid-lang",
+      "help": "lang attribute must have a valid value",
+      "wcag": [
+        "3.1.2"
+      ],
+      "level": "AA",
+      "experimental": false,
+      "action": "fix",
+      "family": "page",
+      "review": false,
+      "strategy": "Fix the lang value on the element to a valid language code."
+    },
+    {
+      "rule": "video-caption",
+      "help": "<video> elements must have captions",
+      "wcag": [
+        "1.2.2"
+      ],
+      "level": "A",
+      "experimental": false,
+      "action": "flag",
+      "reason": "Captions must be written from what is said in the video. The AI cannot hear the video, so a real caption file is needed from the owner."
+    }
+  ]
+}
