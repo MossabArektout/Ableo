@@ -5,7 +5,9 @@ Plain code judges; Claude (the fixer) only gets a retry, with the reason, when a
     1. baseline   build + scan the untouched copy
     2. together   apply all fixes, build + scan once (fast path)
     3. one by one fixes that failed together are checked alone, with up to 2 retries
-    4. final      if step 3 ran, check the verified fixes together once more
+    4. final      if step 3 ran, check the verified fixes together once more;
+                  if they clash, add them one at a time to find the fix that conflicts,
+                  and give it to Claude with the other fixes already in the files
 """
 
 from __future__ import annotations
@@ -113,35 +115,57 @@ class Verifier:
             self.final_check = {"ok": ok, "build_ok": check.build_ok,
                                 "new_issues": [_describe(i) for i in new], "error": check.error}
             if not ok:
-                self.log("  WARNING: the verified fixes conflict when combined; see final_check.")
+                self.log("  the verified fixes clash when combined: adding them one at a time...")
+                self._resolve_conflicts(verified)
+                self.final_check["conflicts"] = [r.location for r in verified if r.status == "failed"]
         return results
+
+    def _resolve_conflicts(self, verified: list["VerifyResult"]) -> None:
+        """Keep the fixes that work together. A fix that breaks the set gets a retry on top of them."""
+        kept = [verified[0]]  # it passed alone
+        for r in verified[1:]:
+            self.log(f"  + {r.location} {r.rules}")
+            r.status = "failed"
+            self._verify_alone(r, base=kept)
+            if r.status == "verified":
+                kept.append(r)
 
     # ------------------------------------------------------------ one fix alone (+ retries)
 
-    def _verify_alone(self, r: VerifyResult) -> None:
-        self.log(f"Alone: {r.location} {r.rules}")
+    def _verify_alone(self, r: VerifyResult, base: list[VerifyResult] | None = None) -> None:
+        """Check one fix (on top of `base` fixes, if given), with up to max_retries Claude retries."""
+        base = base or []
+        if not base:
+            self.log(f"Alone: {r.location} {r.rules}")
+        base_diffs = [b.diff for b in base]
         diff = r.diff
         # If the patch did not even apply, go straight to a retry.
-        problems: list[str] = [r.attempts[-1]["reason"]] if r.attempts else []
+        last = r.attempts[-1] if r.attempts else None
+        problems: list[str] = [last["reason"]] if last and not last.get("verified") else []
         retries = 0
         while True:
             if problems:  # the last try failed: ask Claude for a new fix
                 if retries >= self.max_retries:
                     break
                 retries += 1
-                diff = self._retry(r, diff, problems)
+                diff = self._retry(r, diff, problems, base)
                 if diff is None:
                     break
             source = "retry" if retries else "fixer"
             n = len(r.attempts) + 1
             try:
-                contents = self._contents([diff])
+                contents = self._contents(base_diffs + [diff])
             except (PatchError, KeyError) as exc:
                 problems = [f"The patch does not apply: {exc}"]
                 r.attempts.append({"n": n, "source": source, "diff": diff, "reason": problems[0]})
                 continue
             check = self.check(contents)
             problems = self._problems(check, r, new_issues=self._new_issues(check))
+            if check.build_ok and not check.error:  # the other fixes' issues must stay fixed too
+                problems += [p for b in base for p in self._problems(check, b, new_issues=[])]
+            if problems and base:
+                problems[0] = (f"Together with the fixes at {', '.join(b.location for b in base)}: "
+                               + problems[0])
             if not problems:
                 r.diff = diff
                 self._verified(r, source, check)
@@ -157,16 +181,21 @@ class Verifier:
         r.diff = ""
         self.log(f"  => FAILED: {r.reason.splitlines()[0]}")
 
-    def _retry(self, r: VerifyResult, diff: str, problems: list[str]) -> str | None:
+    def _retry(self, r: VerifyResult, diff: str, problems: list[str],
+               base: list[VerifyResult] | None = None) -> str | None:
         if self._no_retry_reason:
             return None
+        start = ("The files are back to their original state" if not base else
+                 "The files now contain other verified fixes (at "
+                 + ", ".join(b.location for b in base) + "), but not yours. Keep those fixes")
         feedback = ("## Your previous fix did not pass verification\n"
                     f"Previous fix:\n```diff\n{diff.strip() or '(none)'}\n```\n"
                     "Why it failed:\n" + "\n".join(f"- {p}" for p in problems) + "\n"
-                    "The files are back to their original state. Make a different fix that avoids this problem.")
+                    f"{start}. Make a different fix that avoids this problem.")
         self.log("  -> asking Claude to try again")
+        base_contents = self._contents([b.diff for b in base]) if base else {}
         try:
-            fix = self.retry_fixer(self._task(r), feedback)
+            fix = self.retry_fixer(self._task(r), feedback, base_contents)
         except Exception as exc:  # no credentials, no credit...: stop retrying for every fix
             self._no_retry_reason = f"Claude is not available ({type(exc).__name__})"
             return None
@@ -240,7 +269,7 @@ class Verifier:
         r.status = "verified"
         r.reason = "Build passes, the issue is gone, no new issues."
         r.attempts.append({"n": len(r.attempts) + 1, "source": source, "diff": r.diff,
-                           "build_ok": True, "reason": "verified"})
+                           "build_ok": True, "verified": True, "reason": "verified"})
 
     def _new_result(self, f: dict) -> VerifyResult:
         return VerifyResult(location=f["location"], file=f.get("file"), line=f.get("line"),

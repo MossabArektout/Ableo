@@ -32,6 +32,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", type=Path, default=Path("results"), help="writes verified.json and verified.patch here")
     p.add_argument("--build", help="build command (default: from package.json)")
     p.add_argument("--start", help="start command, {port} is filled in (default: from package.json)")
+    p.add_argument("--env-file", type=Path, help="settings for the build, e.g. public keys (KEY=value lines)")
     p.add_argument("--retries", type=int, default=2, help="Claude retries per failed fix (default: 2)")
     p.add_argument("--no-retry", action="store_true", help="never call Claude: only judge the fixes")
     p.add_argument("--keep-sandbox", action="store_true", help="don't delete the sandbox copy (for debugging)")
@@ -56,7 +57,11 @@ def main(argv: list[str] | None = None) -> int:
         return _err("no fixed results in the fixes file")
 
     retry_fixer = None if args.no_retry else _make_retry_fixer(repo, fixes_report)
-    sandbox = Sandbox(repo, build, start)
+    env = {}
+    if args.env_file:
+        from dotenv import dotenv_values
+        env = {k: v for k, v in dotenv_values(args.env_file).items() if v is not None}
+    sandbox = Sandbox(repo, build, start, env=env)
     t0 = time.monotonic()
     try:
         print(f"Copying the project to {sandbox.dir} ...")
@@ -112,8 +117,12 @@ def _make_retry_fixer(repo: Path, fixes_report: dict):
     model = fixes_report.get("model") or "claude-opus-5-5"
     effort = fixes_report.get("effort") or "medium"
 
-    def retry(task, feedback):
-        return Fixer(client, Workspace(repo), policy, model=model, effort=effort).fix(task, feedback)
+    def retry(task, feedback, base_contents):
+        """base_contents: other verified fixes already in the files (for a conflict), or {}."""
+        ws = Workspace(repo)
+        ws.changes = dict(base_contents)
+        ws.new_files = {rel for rel in base_contents if not (repo / rel).exists()}
+        return Fixer(client, ws, policy, model=model, effort=effort).fix(task, feedback)
     return retry
 
 

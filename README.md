@@ -119,6 +119,26 @@ A fix is **verified** only if: the build passes, its issue is gone, and no new i
 1. Copies the project to a temp sandbox (your repo is never changed), builds and scans it: the baseline.
 2. Applies all fixes together: one build + scan. If all pass, done.
 3. Otherwise checks the failing fixes one by one. A failed fix goes back to Claude with its diff and the reason (build error, issue still there, new issue): max 2 retries, then **failed + reason**.
+4. If fixes pass alone but clash together, adds them one at a time. The fix that breaks the set goes back to Claude, with the other fixes already in the files; if it still fails: **failed + "together with the fixes at ..."**.
 
 Output: `results/verified.json` (status, reason and every attempt per fix) and `results/verified.patch` (only verified fixes).
 Build and start commands come from `package.json`; override with `--build` / `--start "... {port}"`.
+
+## Reporter and one command
+
+Repo in, pull request out:
+
+```powershell
+python -m pipeline https://github.com/you/your-app                       # clone, scan, locate, fix, verify, PR
+python -m pipeline you/your-app --family name --limit 5                  # try it small
+python -m pipeline you/your-app --dry-run                                # everything except the PR (see results/<repo>/pr.md)
+python -m pipeline you/your-app --env-file work/app.env                  # settings the build needs (public keys)
+python -m pipeline you/your-app --fixes my-fixes.json                    # skip Claude, use existing fixes
+```
+
+The reporter makes a new `ableo/a11y-...` branch from the default branch, commits only the verified fixes,
+pushes, and opens a PR with one section per fix (problem, fix, proof, diff), plus "needs a human" and "not fixed".
+
+**Safety:** only repos owned by the token's user, with push access. Never pushes to the default branch,
+never force-pushes. The token (`GITHUB_TOKEN` in `.env`) is used per command and never saved in the clone.
+Clones live in `work/` (gitignored).

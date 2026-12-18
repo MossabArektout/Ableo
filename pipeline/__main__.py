@@ -1,0 +1,178 @@
+"""Ableo in one command: GitHub repo in, pull request out.
+
+    python -m pipeline https://github.com/you/your-app
+    python -m pipeline you/your-app --family name --limit 5      # try it small
+    python -m pipeline you/your-app --dry-run                   # everything except the PR
+    python -m pipeline you/your-app --env-file work/app.env     # build settings (public keys...)
+
+Steps: clone -> install -> build + serve -> scan -> locate -> fix (Claude) -> verify -> PR.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
+    p = argparse.ArgumentParser(prog="python -m pipeline", description="Repo in, accessibility PR out.")
+    p.add_argument("repo", help="owner/name or https://github.com/owner/name")
+    p.add_argument("--work", type=Path, default=ROOT / "work", help="where clones go (default: work/)")
+    p.add_argument("--results", type=Path, help="output folder (default: results/<repo name>)")
+    p.add_argument("--env-file", type=Path, help="settings the build needs (KEY=value lines)")
+    p.add_argument("--max-pages", type=int, default=30, help="pages to crawl (default: 30)")
+    p.add_argument("--family", action="append", default=[], help="only fix these families")
+    p.add_argument("--limit", type=int, help="fix at most N locations")
+    p.add_argument("--fixes", type=Path, help="use this fixes.json instead of calling Claude")
+    p.add_argument("--dry-run", action="store_true", help="do everything except push and open the PR")
+    p.add_argument("--draft", action="store_true", help="open the PR as a draft")
+    args = p.parse_args(argv)
+
+    from dotenv import dotenv_values, load_dotenv
+    load_dotenv(ROOT / ".env")
+    from reporter.github import GitHubRepo, ReportError, parse_repo
+
+    t0 = time.monotonic()
+    try:
+        owner, name = parse_repo(args.repo)
+        gh = None
+        if not args.dry_run:  # check the safety rules before any heavy work
+            gh = GitHubRepo(os.environ.get("GITHUB_TOKEN", ""), owner, name)
+            print(f"GitHub: {gh.info.full_name} (yours, push OK), default branch {gh.info.default_branch}")
+        results = args.results or ROOT / "results" / name.lower()
+        results.mkdir(parents=True, exist_ok=True)
+        env = {k: v for k, v in dotenv_values(args.env_file).items() if v is not None} if args.env_file else {}
+
+        step("1/7 Clone")
+        clone = prepare_clone(owner, name, args.work, gh)
+        step("2/7 Install packages")
+        install(clone)
+
+        step("3/7 Build, serve and scan")
+        from verifier.sandbox import Sandbox, default_commands
+        build, start = default_commands(clone)
+        site = Sandbox.in_place(clone, build, start, env=env)
+        ok, log = site.build()
+        if not ok:
+            raise ReportError("the project does not build:\n" + log)
+        with site.serve() as url:
+            run("scanner", [url, "--crawl", "--max-pages", str(args.max_pages),
+                            "--out", str(results / "scan.json")])
+        _rewrite_urls(results / "scan.json", url)
+
+        step("4/7 Locate in the code")
+        run("locator", [str(results / "scan.json"), "--repo", str(clone), "--out", str(results / "located.json")])
+
+        step("5/7 Fix")
+        fixes = results / "fixes" / "fixes.json"
+        if args.fixes:
+            fixes.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(args.fixes, fixes)
+            print(f"Using fixes from {args.fixes} (no Claude call)")
+        else:
+            extra = [a for f in args.family for a in ("--family", f)]
+            extra += ["--limit", str(args.limit)] if args.limit else []
+            run("fixer", [str(results / "located.json"), "--repo", str(clone),
+                          "--out", str(results / "fixes"), *extra])
+
+        step("6/7 Verify")
+        run("verifier", [str(fixes), "--repo", str(clone), "--located", str(results / "located.json"),
+                         "--scan", str(results / "scan.json"), "--out", str(results),
+                         *(["--env-file", str(args.env_file)] if args.env_file else [])])
+
+        step("7/7 Pull request")
+        from reporter.__main__ import report
+        pr = report(results, clone, f"{owner}/{name}", dry_run=args.dry_run, draft=args.draft)
+    except (ReportError, StepFailed, RuntimeError) as exc:
+        print(f"\nStopped: {exc}", file=sys.stderr)
+        return 2
+    print(f"\nDone in {time.monotonic() - t0:.0f}s." + (f"  PR: {pr}" if pr else ""))
+    return 0
+
+
+class StepFailed(Exception):
+    pass
+
+
+def step(title: str) -> None:
+    print(f"\n=== {title} ===", flush=True)
+
+
+def run(module: str, argv: list[str]) -> None:
+    """Run one Ableo step's command line in this process."""
+    import importlib
+    code = importlib.import_module(f"{module}.__main__").main(argv)
+    if code == 3:
+        raise StepFailed("Claude credentials are missing (ant auth login, or ANTHROPIC_API_KEY in .env). "
+                         "Or pass --fixes to use an existing fixes.json.")
+    if code not in (0, None):
+        raise StepFailed(f"{module} failed (exit code {code})")
+
+
+def prepare_clone(owner: str, name: str, work: Path, gh) -> Path:
+    """A clean clone on the default branch, up to date."""
+    clone = work / name
+    url = f"https://github.com/{owner}/{name}"
+    if not clone.exists():
+        work.mkdir(parents=True, exist_ok=True)
+        if gh:
+            gh.git(work, "clone", "-q", url, name, auth=True)
+        else:
+            _git(work, "clone", "-q", url, name)
+        return clone
+    if _git(clone, "status", "--porcelain"):
+        raise StepFailed(f"{clone} has local changes: commit, stash or delete it first")
+    branch = gh.info.default_branch if gh else _git(clone, "rev-parse", "--abbrev-ref", "origin/HEAD").split("/")[-1]
+    _git(clone, "checkout", "-q", branch)
+    if gh:
+        gh.git(clone, "pull", "-q", "--ff-only", auth=True)
+    else:
+        _git(clone, "pull", "-q", "--ff-only")
+    return clone
+
+
+def install(clone: Path) -> None:
+    if (clone / "node_modules").is_dir():
+        print("node_modules already there: skipping install")
+        return
+    if (clone / "pnpm-lock.yaml").exists():
+        cmd = "pnpm install --frozen-lockfile"
+    elif (clone / "yarn.lock").exists():
+        cmd = "yarn install --frozen-lockfile"
+    elif (clone / "package-lock.json").exists():
+        cmd = "npm ci --no-audit --no-fund"
+    else:
+        cmd = "npm install --no-audit --no-fund"
+    print(cmd)
+    r = subprocess.run(cmd, shell=True, cwd=clone)
+    if r.returncode != 0:
+        raise StepFailed(f"install failed: {cmd}")
+
+
+def _git(cwd: Path, *args: str) -> str:
+    r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise StepFailed(f"git {args[0]} failed: {r.stderr.strip()}")
+    return r.stdout.strip()
+
+
+def _rewrite_urls(scan_file: Path, base: str) -> None:
+    """The scan ran on a random port: store paths with a neutral base so reports read well."""
+    text = scan_file.read_text(encoding="utf-8").replace(base, "http://localhost")
+    scan_file.write_text(text, encoding="utf-8")
+    json.loads(text)  # still valid
+
+
+if __name__ == "__main__":
+    sys.exit(main())

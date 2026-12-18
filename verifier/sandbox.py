@@ -50,14 +50,24 @@ def default_commands(repo: Path) -> tuple[str | None, str | None]:
 
 class Sandbox:
     def __init__(self, repo: Path, build_cmd: str | None, start_cmd: str | None,
-                 build_timeout: float = 600, start_timeout: float = 90) -> None:
+                 build_timeout: float = 600, start_timeout: float = 90, env: dict | None = None) -> None:
         self.repo = repo.resolve()
         self.build_cmd = build_cmd
         self.start_cmd = start_cmd
         self.build_timeout = build_timeout
         self.start_timeout = start_timeout
+        self.env = {**os.environ, **(env or {}), "NEXT_TELEMETRY_DISABLED": "1"}  # build settings
         self.dir = Path(tempfile.mkdtemp(prefix="ableo-verify-"))
         self._written: set[str] = set()  # files that currently differ from the repo
+
+    @classmethod
+    def in_place(cls, repo: Path, build_cmd: str | None, start_cmd: str | None, **kw) -> "Sandbox":
+        """Build and serve the repo folder itself (a clone Ableo owns). Never deleted."""
+        sb = cls(repo, build_cmd, start_cmd, **kw)
+        sb.cleanup()  # remove the empty temp folder made by __init__
+        sb.dir = sb.repo
+        sb._in_place = True
+        return sb
 
     # ------------------------------------------------------------ files
 
@@ -88,6 +98,8 @@ class Sandbox:
         self._written = set(contents)
 
     def cleanup(self) -> None:
+        if getattr(self, "_in_place", False):
+            return  # never delete a real project folder
         shutil.rmtree(self.dir, ignore_errors=True)
 
     # ------------------------------------------------------------ build and serve
@@ -100,8 +112,7 @@ class Sandbox:
         try:
             r = subprocess.run(self.build_cmd, shell=True, cwd=self.dir, capture_output=True,
                                text=True, encoding="utf-8", errors="replace", timeout=self.build_timeout,
-                               env={**os.environ, "CI": "1", "NEXT_TELEMETRY_DISABLED": "1",
-                                    "NO_COLOR": "1", "FORCE_COLOR": "0"})
+                               env={**self.env, "CI": "1", "NO_COLOR": "1", "FORCE_COLOR": "0"})
         except subprocess.TimeoutExpired:
             return False, f"build took longer than {self.build_timeout:.0f}s"
         return r.returncode == 0, clean_log(r.stdout + "\n" + r.stderr, self.dir)
@@ -116,7 +127,7 @@ class Sandbox:
         log = open(self.dir / ".ableo-server.log", "w", encoding="utf-8", errors="replace")
         flags = subprocess.CREATE_NEW_PROCESS_GROUP if WINDOWS else 0
         proc = subprocess.Popen(cmd, shell=True, cwd=self.dir, stdout=log, stderr=subprocess.STDOUT,
-                                env={**os.environ, "PORT": str(port), "NEXT_TELEMETRY_DISABLED": "1"},
+                                env={**self.env, "PORT": str(port)},
                                 creationflags=flags, start_new_session=not WINDOWS)
         url = f"http://localhost:{port}"
         try:

@@ -1,0 +1,120 @@
+"""Reporter tests: PR text and safety rules. No network: GitHub is faked."""
+
+from __future__ import annotations
+
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from reporter.github import GitHubRepo, RepoInfo, ReportError, _hide, parse_repo
+from reporter.pr import commit_message, pr_body, pr_title
+
+DIFF = "--- a/a.tsx\n+++ b/a.tsx\n@@ -1 +1 @@\n-<img>\n+<img alt=\"\">\n"
+LOCATED = {"issues": [{"id": "i1", "rule": "image-alt", "impact": "critical", "help": "Images must have alt",
+                       "wcag": ["1.1.1"], "html": "<img src=x>", "pages": ["http://localhost/"]},
+                      {"id": "i2", "rule": "label", "impact": "critical", "help": "Labels", "wcag": [],
+                       "html": "<input>", "pages": ["http://localhost/c"]}]}
+VERIFY = {"results": [
+    {"location": "a.tsx:1", "rules": ["image-alt"], "issue_ids": ["i1"], "status": "verified",
+     "summary": "Added alt.", "review": False, "diff": DIFF, "attempts": [{}]},
+    {"location": "b.tsx:3", "rules": ["label"], "issue_ids": ["i2"], "status": "failed",
+     "reason": "The build failed:\nerror", "diff": ""}],
+    "not_fixed": [{"location": "-", "rules": ["video-caption"], "status": "flagged",
+                   "flag": {"reason": "Needs real captions."}}]}
+SCAN = {"pages": [{"url": "http://localhost/", "ok": True}, {"url": "http://localhost/c", "ok": True}]}
+
+
+class PrTextTests(unittest.TestCase):
+    def test_body(self):
+        body = pr_body(VERIFY, LOCATED, SCAN, {"by": "Claude", "cost_usd": 0.12})
+        self.assertIn("found **2 issues**, and fixed **1**", body)
+        self.assertIn("`a.tsx:1`: image-alt (critical, WCAG 1.1.1)", body)
+        self.assertIn("```diff\n" + DIFF.strip(), body)
+        self.assertIn("### Needs a human", body)
+        self.assertIn("Needs real captions.", body)
+        self.assertIn("`b.tsx:3` **label**: The build failed:", body)
+        self.assertIn("$0.1200", body)
+
+    def test_title_and_commit(self):
+        self.assertEqual(pr_title(1), "Accessibility: fix 1 issue (verified by Ableo)")
+        msg = commit_message([VERIFY["results"][0]])
+        self.assertTrue(msg.startswith("fix(a11y): fix 1 accessibility issue\n"))
+        self.assertIn("- a.tsx:1: image-alt", msg)
+
+
+class SafetyTests(unittest.TestCase):
+    def test_parse_repo(self):
+        self.assertEqual(parse_repo("https://github.com/a/b.git"), ("a", "b"))
+        self.assertEqual(parse_repo("a/b"), ("a", "b"))
+        with self.assertRaises(ReportError):
+            parse_repo("https://evil.com/a/b")
+
+    def _fake(self, owner="me", push=True):
+        repo = SimpleNamespace(owner=SimpleNamespace(login=owner), name="app", default_branch="main",
+                               permissions=SimpleNamespace(push=push))
+        gh = mock.MagicMock()
+        gh.rest.users.get_authenticated.return_value.parsed_data.login = "me"
+        gh.rest.users.get_authenticated.return_value.parsed_data.id = 42
+        gh.rest.repos.get.return_value.parsed_data = repo
+        return mock.patch("githubkit.GitHub", return_value=gh)
+
+    def test_only_own_repos_with_push(self):
+        with self._fake(owner="someone-else"), self.assertRaises(ReportError) as e:
+            GitHubRepo("tok", "someone-else", "app")
+        self.assertIn("only opens PRs on your own repos", str(e.exception))
+        with self._fake(push=False), self.assertRaises(ReportError):
+            GitHubRepo("tok", "me", "app")
+        with self._fake():
+            self.assertEqual(GitHubRepo("tok", "me", "app").info.default_branch, "main")
+
+    def test_never_touches_the_default_branch(self):
+        with self._fake():
+            gh = GitHubRepo("tok", "me", "app")
+        for bad in ["main", "feature/x"]:
+            with self.assertRaises(ReportError):
+                gh.commit_patch(Path("."), Path("x.patch"), bad, "msg")
+            with self.assertRaises(ReportError):
+                gh.push(Path("."), bad)
+
+    def test_token_hidden_in_errors(self):
+        self.assertEqual(_hide("fatal: https://x:secret123@github.com", "secret123"), "fatal: https://x:***@github.com")
+
+    def test_commit_on_new_branch_in_a_real_git_repo(self):
+        with tempfile.TemporaryDirectory() as d:
+            origin, clone = Path(d) / "origin", Path(d) / "clone"
+            def git(cwd, *a):
+                subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True)
+            origin.mkdir()
+            git(origin, "init", "-q", "-b", "main")
+            git(origin, "config", "user.email", "t@t"); git(origin, "config", "user.name", "t")
+            (origin / "a.tsx").write_text("<img>\n")
+            git(origin, "add", "."); git(origin, "commit", "-qm", "init")
+            git(Path(d), "clone", "-q", str(origin), "clone")  # no author set: noreply is used
+            patch = Path(d) / "f.patch"
+            patch.write_text(DIFF)
+            with self._fake():
+                gh = GitHubRepo("tok", "me", "app")
+            sha = gh.commit_patch(clone, patch, "ableo/a11y-test", "fix(a11y): test\n")
+            self.assertEqual(len(sha), 40)
+            author = subprocess.run(["git", "log", "-1", "--format=%ae"], cwd=clone, capture_output=True, text=True)
+            if not subprocess.run(["git", "config", "--global", "user.email"], capture_output=True).stdout:
+                self.assertEqual(author.stdout.strip(), "42+me@users.noreply.github.com")
+            self.assertEqual((clone / "a.tsx").read_text(), '<img alt="">\n')
+            gh.back_to_default(clone)
+            self.assertEqual((clone / "a.tsx").read_text(), "<img>\n")  # main untouched
+
+            # A patch that does not apply: error, and the clone is left clean on main.
+            patch.write_text(DIFF.replace("<img>", "<video>"))
+            with self.assertRaises(ReportError):
+                gh.commit_patch(clone, patch, "ableo/a11y-bad", "x\n")
+            branch = subprocess.run(["git", "branch", "--show-current"], cwd=clone, capture_output=True, text=True)
+            self.assertEqual(branch.stdout.strip(), "main")
+            status = subprocess.run(["git", "status", "--porcelain"], cwd=clone, capture_output=True, text=True)
+            self.assertEqual(status.stdout, "")
+
+
+if __name__ == "__main__":
+    unittest.main()

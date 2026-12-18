@@ -60,6 +60,16 @@ class FakeSite:
         return Check(True, "ok", issues)
 
 
+class ClashSite(FakeSite):
+    """data-a and data-b are fine alone, but break the build together."""
+
+    def __call__(self, contents):
+        text = contents.get("x.tsx", ORIGINAL)
+        if "data-a" in text and "data-b" in text:
+            return Check(False, "Error: duplicate thing")
+        return super().__call__(contents)
+
+
 def fix(rule_issue: dict, diff: str) -> dict:
     return {"location": f"x.tsx:{2 if rule_issue is IMG else 4}", "file": "x.tsx",
             "line": 2 if rule_issue is IMG else 4, "rules": [rule_issue["rule"]],
@@ -78,8 +88,9 @@ class FakeClaude:
         self.diffs = list(diffs)
         self.feedback = []
 
-    def __call__(self, task, feedback):
+    def __call__(self, task, feedback, base_contents=None):
         self.feedback.append(feedback)
+        self.bases = getattr(self, "bases", []) + [base_contents]
         d = self.diffs.pop(0)
         if isinstance(d, Exception):
             raise d
@@ -137,6 +148,41 @@ class VerifyTests(unittest.TestCase):
         self.assertEqual([r.status for r in results], ["failed", "failed"])
         self.assertIn("Claude is not available", results[1].reason)
         self.assertEqual(len(claude.feedback), 1)  # asked once, then stopped asking
+
+    def test_fixes_that_clash_together(self):
+        # Each fix passes alone, but together they produce a bug: the second one is the conflict.
+        site = ClashSite()
+        img_bad = diff_of('<img src="/logo.svg" />', '<img src="/logo.svg" alt="" data-a />')
+        link_bad = diff_of('<a href="https://instagram.com">',
+                           '<a href="https://instagram.com" aria-label="Instagram" data-b>')
+        both = ORIGINAL.replace('<img src="/logo.svg" />', '<img src="/logo.svg" alt="" data-a />')
+        merged = "".join(difflib.unified_diff(
+            both.splitlines(True),
+            both.replace('<a href="https://instagram.com">', '<a href="https://instagram.com" aria-label="Instagram">')
+            .splitlines(True), "a/x.tsx", "b/x.tsx"))
+        claude = FakeClaude(merged)
+        v = verifier(site, claude)
+        results = v.run([fix(IMG, img_bad), fix(LINK, link_bad)])
+        self.assertEqual([r.status for r in results], ["verified", "verified"])
+        self.assertEqual(v.final_check["ok"], False)
+        self.assertEqual(v.final_check["conflicts"], [])  # the retry solved it
+        self.assertIn("Together with the fixes at x.tsx:2", claude.feedback[0])
+        self.assertIn("data-a", claude.bases[0]["x.tsx"])  # Claude starts from the kept fix
+        patch = v.combined_patch(results)
+        self.assertIn("data-a", patch)
+        self.assertNotIn("data-b", patch)
+        self.assertIn('aria-label="Instagram"', patch)
+
+    def test_clash_without_claude_drops_the_second_fix(self):
+        img_bad = diff_of('<img src="/logo.svg" />', '<img src="/logo.svg" alt="" data-a />')
+        link_bad = diff_of('<a href="https://instagram.com">',
+                           '<a href="https://instagram.com" aria-label="Instagram" data-b>')
+        v = verifier(ClashSite())
+        results = v.run([fix(IMG, img_bad), fix(LINK, link_bad)])
+        self.assertEqual([r.status for r in results], ["verified", "failed"])
+        self.assertIn("Together with the fixes at x.tsx:2", results[1].reason)
+        self.assertEqual(v.final_check["conflicts"], ["x.tsx:4"])
+        self.assertNotIn("data-b", v.combined_patch(results))
 
     def test_new_issue_fails_the_fix(self):
         bad = diff_of("<span>Bloom</span>", "<span>Bloom</span><div>NEWBUG</div>")
