@@ -40,6 +40,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--rounds", type=int, default=2, help="times a rejected fix goes back to the fixer (default: 2)")
     p.add_argument("--model", default=DEFAULT_MODEL)
     p.add_argument("--effort", default=DEFAULT_EFFORT, choices=["low", "medium", "high", "xhigh", "max"])
+    p.add_argument("--workers", type=int, default=4, help="reviews at the same time (default: 4)")
     p.add_argument("--no-refix", action="store_true", help="only judge: never ask the fixer again")
     p.add_argument("--dry-run", action="store_true", help="show the reviewer's prompt and tools, call nothing")
     args = p.parse_args(argv)
@@ -70,20 +71,29 @@ def main(argv: list[str] | None = None) -> int:
         return Fixer(client, Workspace(args.repo), policy, model=report.get("model") or args.model,
                      effort=report.get("effort") or args.effort).fix(task, feedback)
 
-    out = []
-    for n, r in enumerate(report["results"], 1):
-        if r not in fixed:
-            out.append(r)
-            continue
-        print(f"[{fixed.index(r) + 1}/{len(fixed)}] {r['location']}  {r['rules']}")
-        try:
-            out.append(review_loop(task_for(located, r), r, reviewer, None if args.no_refix else refix,
-                                   max_rounds=args.rounds, log=print))
-        except Exception as exc:
-            print(f"\nStopped: {type(exc).__name__}: {exc}", file=sys.stderr)
-            print("Claude API credentials are missing or not working: ant auth login, or ANTHROPIC_API_KEY "
-                  "in .env. To skip the review, run the pipeline with --no-review.", file=sys.stderr)
-            return 3
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    lock = threading.Lock()
+
+    def one(r: dict) -> dict:
+        lines: list[str] = []
+        res = review_loop(task_for(located, r), r, reviewer, None if args.no_refix else refix,
+                          max_rounds=args.rounds, log=lines.append)
+        with lock:  # print each fix's review in one block
+            print(f"{r['location']}  {r['rules']}")
+            for line in lines:
+                print(line)
+        return res
+
+    try:
+        with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
+            reviewed = dict(zip(map(id, fixed), pool.map(one, fixed)))
+        out = [reviewed.get(id(r), r) for r in report["results"]]
+    except Exception as exc:
+        print(f"\nStopped: {type(exc).__name__}: {exc}", file=sys.stderr)
+        print("Claude API credentials are missing or not working: ant auth login, or ANTHROPIC_API_KEY "
+              "in .env. To skip the review, run the pipeline with --no-review.", file=sys.stderr)
+        return 3
 
     verdicts = [x.get("reviewer", {}).get("verdict") for x in out if "reviewer" in x]
     counts = {"approved": verdicts.count("approve"), "rejected": sum(x["status"] == "rejected" for x in out),

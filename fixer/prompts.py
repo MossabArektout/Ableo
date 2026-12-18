@@ -94,18 +94,29 @@ visual fixes are still fixes.
 """
 
 
-def build_task(location: dict, issues: list[dict], policy: dict[str, dict]) -> str:
-    """The user message for one source location."""
+def build_task(location: dict, issues: list[dict], policy: dict[str, dict], note: str = "") -> str:
+    """The user message for one source location (or a group of locations)."""
     rules_seen: set[str] = set()
-    lines = [
-        f"Location: {location['file']}, line {location['line']}",
-        f"Issues at this location: {len(issues)} (found on {sum(len(i.get('pages', [])) or 1 for i in issues)} page instance(s))",
+    main = (location["file"], location["line"])
+    others = sorted({(i["source"]["file"], i["source"].get("line")) for i in issues
+                     if i.get("source", {}).get("file") and (i["source"]["file"], i["source"].get("line")) != main},
+                    key=lambda x: (x[0], x[1] or 0))
+    lines = [f"Location: {location['file']}, line {location['line']}"]
+    if others:
+        lines.append("This task is a GROUP. It also covers: "
+                     + ", ".join(f"{f}:{l}" for f, l in others) + ". Fix all of them.")
+    if note:
+        lines.append(f"Why these are together: {note}")
+    lines += [
+        f"Issues: {len(issues)} (found on {sum(len(i.get('pages', [])) or 1 for i in issues)} page instance(s))",
         "",
     ]
     for n, issue in enumerate(issues, 1):
         src = issue.get("source", {})
         rule = policy.get(issue["rule"], {})
         lines.append(f"## Issue {n}: {issue['rule']} ({issue.get('impact') or 'unknown'} impact)")
+        if others and src.get("file"):
+            lines.append(f"Code location: {src['file']}, line {src.get('line')}")
         lines.append(f"Problem: {issue.get('help', '')}")
         lines.append(f"Element in the browser: {_trim(issue.get('html', ''), 600)}")
         if issue.get("failure_summary"):
@@ -134,7 +145,8 @@ def build_task(location: dict, issues: list[dict], policy: dict[str, dict]) -> s
             if rule.get("review"):
                 lines.append("This fix changes how the page looks: keep the change as small as possible.")
         lines.append("")
-    lines.append("Fix all issues at this location, then reply with one short sentence.")
+    lines.append("Fix all issues " + ("in this group" if others else "at this location")
+                 + ", then reply with one short sentence.")
     return "\n".join(lines)
 
 

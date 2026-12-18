@@ -5,7 +5,8 @@
     python -m pipeline you/your-app --dry-run                   # everything except the PR
     python -m pipeline you/your-app --env-file work/app.env     # build settings (public keys...)
 
-Steps: clone -> install -> build + serve -> scan -> locate -> fix (Claude) -> review (Claude) -> verify -> PR.
+Steps: clone -> install -> build + serve -> scan -> locate -> plan + fix in parallel (Claude)
+       -> review (Claude) -> verify -> PR.
 """
 
 from __future__ import annotations
@@ -35,6 +36,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--family", action="append", default=[], help="only fix these families")
     p.add_argument("--limit", type=int, help="fix at most N locations")
     p.add_argument("--fixes", type=Path, help="use this fixes.json instead of calling Claude")
+    p.add_argument("--workers", type=int, default=4, help="fixers/reviewers at the same time (default: 4)")
+    p.add_argument("--no-ai-plan", action="store_true", help="skip the Orchestrator's AI planning")
     p.add_argument("--no-review", action="store_true", help="skip the Reviewer agent")
     p.add_argument("--dry-run", action="store_true", help="do everything except push and open the PR")
     p.add_argument("--draft", action="store_true", help="open the PR as a draft")
@@ -75,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
         step("4/8 Locate in the code")
         run("locator", [str(results / "scan.json"), "--repo", str(clone), "--out", str(results / "located.json")])
 
-        step("5/8 Fix")
+        step("5/8 Plan and fix")
         fixes = results / "fixes" / "fixes.json"
         if args.fixes:
             fixes.parent.mkdir(parents=True, exist_ok=True)
@@ -84,14 +87,16 @@ def main(argv: list[str] | None = None) -> int:
         else:
             extra = [a for f in args.family for a in ("--family", f)]
             extra += ["--limit", str(args.limit)] if args.limit else []
-            run("fixer", [str(results / "located.json"), "--repo", str(clone),
-                          "--out", str(results / "fixes"), *extra])
+            extra += ["--no-ai-plan"] if args.no_ai_plan else []
+            run("orchestrator", [str(results / "located.json"), "--repo", str(clone),
+                                 "--out", str(results / "fixes"), "--workers", str(args.workers), *extra])
 
         step("6/8 Review")
         if args.no_review:
             print("Skipped (--no-review): the PR will say these fixes had no AI review.")
         else:
-            run("reviewer", [str(fixes), "--repo", str(clone), "--located", str(results / "located.json")])
+            run("reviewer", [str(fixes), "--repo", str(clone), "--located", str(results / "located.json"),
+                             "--workers", str(args.workers)])
             fixes = fixes.with_name("reviewed.json")
         if fixes.with_name("reviewed.json").exists() and args.no_review:
             fixes.with_name("reviewed.json").unlink()  # don't let an old review leak into this PR

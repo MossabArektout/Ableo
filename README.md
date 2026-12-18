@@ -159,3 +159,23 @@ python -m reviewer results/fixes/fixes.json --repo test-site             # -> re
 - **Rejected fix:** goes back to the Fixer with the reason and suggestion, max 2 rounds. Still rejected: not in the PR.
 - The Verifier's retries are reviewed too. The PR shows the verdict for each fix.
 - In the pipeline it is step 6/8; skip it with `--no-review`.
+
+## Orchestrator
+
+Plans the work, then runs several fixers at the same time. It replaces `python -m fixer` in the pipeline.
+
+```powershell
+python -m orchestrator results/located.json --repo test-site --dry-run      # lanes + Claude's planning prompt
+python -m orchestrator results/located.json --repo test-site                # Claude plans, fixers run in parallel
+python -m orchestrator results/located.json --repo test-site --no-ai-plan   # simple plan, still parallel
+```
+
+1. **Claude plans** (`submit_plan`): groups tasks with one root cause or one feature (e.g. all fields of a form),
+   orders them (shared components first), and may skip a task only if no code change can fix it.
+   It can view and search the code, read-only.
+2. **Code checks the plan:** every task exactly once, unknown ids dropped, missing ones added, groups capped at 8.
+   If planning fails, the simple plan (one group per location) is used.
+3. **Lanes:** groups that touch the same file share a lane, so two fixers never edit one file at the same time.
+4. **Parallel:** lanes run at the same time (`--workers 4`); inside a lane, groups run in order.
+
+The Reviewer also reviews in parallel (`--workers`).

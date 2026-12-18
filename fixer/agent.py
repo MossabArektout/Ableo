@@ -56,7 +56,7 @@ class Usage:
 
 @dataclass
 class FixResult:
-    location: str  # "file:line"
+    location: str  # "file:line" (the main one)
     file: str | None
     line: int | None
     rules: list[str]
@@ -74,6 +74,8 @@ class FixResult:
     seconds: float = 0.0
     model: str | None = None
     error: str | None = None
+    locations: list[str] = field(default_factory=list)  # all file:line covered (groups have several)
+    group: str | None = None  # the Orchestrator's group name
 
 
 # ---------------------------------------------------------------- planning
@@ -81,9 +83,22 @@ class FixResult:
 
 @dataclass
 class Task:
-    location: dict
-    issues: list[dict]
+    location: dict  # the main location (the first one, for a group)
+    issues: list[dict]  # all issues; in a group they can sit at different locations
     review: bool
+    note: str = ""  # e.g. the Orchestrator's reason for grouping these issues
+
+    @property
+    def locations(self) -> list[str]:
+        """Every file:line this task covers, in order."""
+        out = [f"{self.location['file']}:{self.location['line']}"]
+        for i in self.issues:
+            src = i.get("source", {})
+            if src.get("file"):
+                loc = f"{src['file']}:{src.get('line')}"
+                if loc not in out:
+                    out.append(loc)
+        return out
 
 
 def plan(located: dict, policy: dict[str, dict], families: set[str] | None = None,
@@ -169,9 +184,9 @@ class Fixer:
         result = FixResult(
             location=f"{loc['file']}:{loc['line']}", file=loc["file"], line=loc["line"],
             rules=sorted({i["rule"] for i in task.issues}), issue_ids=[i["id"] for i in task.issues],
-            status="failed", review=task.review,
+            status="failed", review=task.review, locations=task.locations,
         )
-        prompt = build_task(loc, task.issues, self.policy)
+        prompt = build_task(loc, task.issues, self.policy, note=task.note)
         if feedback:
             prompt += "\n\n" + feedback
         messages: list[dict] = [{"role": "user", "content": prompt}]
