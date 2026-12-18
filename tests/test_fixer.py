@@ -193,6 +193,11 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(second[-1]["content"][0]["tool_use_id"], "t1")
         self.assertIn("     5\t", second[-1]["content"][0]["content"])
 
+    def test_retry_feedback_is_in_the_task(self):
+        client = FakeClient(reply(text("Nothing."), stop="end_turn"))
+        Fixer(client, self.ws, POLICY).fix(task(), feedback="## Your previous fix did not pass verification")
+        self.assertIn("did not pass verification", client.requests[0]["messages"][0]["content"])
+
     def test_tool_error_goes_back_to_claude(self):
         client = FakeClient(
             reply(edit("t1", command="str_replace", path="components/Header.tsx", old_str="WRONG", new_str="x")),

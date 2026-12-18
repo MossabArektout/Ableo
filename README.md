@@ -104,3 +104,21 @@ python -m fixer results/located.json --repo test-site --limit 3          # try i
 - **Output** (`results/fixes/`): `fixes.json` (status per location: fixed / flagged / failed, summary, tool calls, tokens, cost), one `.patch` per fix, and `all.patch`.
 - **Model:** Claude Opus 5.5 (`--model`), effort `medium` (`--effort`), max 12 turns per location, prompt caching for the system prompt and tools, and server-side fallback if a request is declined (`--no-fallbacks` to turn it off).
 - **Credentials:** `ant auth login`, or `ANTHROPIC_API_KEY=...` in `.env`.
+
+## Verifier
+
+Checks every fix before it can go in a PR. Plain code judges; Claude only retries.
+
+```powershell
+python -m verifier results/fixes/fixes.json --repo test-site              # verify, retry failures with Claude
+python -m verifier results/fixes/fixes.json --repo test-site --no-retry   # only judge, no Claude calls
+```
+
+A fix is **verified** only if: the build passes, its issue is gone, and no new issue appeared.
+
+1. Copies the project to a temp sandbox (your repo is never changed), builds and scans it: the baseline.
+2. Applies all fixes together: one build + scan. If all pass, done.
+3. Otherwise checks the failing fixes one by one. A failed fix goes back to Claude with its diff and the reason (build error, issue still there, new issue): max 2 retries, then **failed + reason**.
+
+Output: `results/verified.json` (status, reason and every attempt per fix) and `results/verified.patch` (only verified fixes).
+Build and start commands come from `package.json`; override with `--build` / `--start "... {port}"`.

@@ -1,0 +1,196 @@
+"""Verifier tests. A fake build+scan and a fake Claude: fast, no API, no npm.
+
+The real build + scan is covered by running `python -m verifier` on the test site.
+"""
+
+from __future__ import annotations
+
+import difflib
+import unittest
+from types import SimpleNamespace
+
+from verifier.patch import PatchError, apply, apply_all, parse
+from verifier.sandbox import clean_log
+from verifier.verify import Check, Verifier, page_paths
+
+ORIGINAL = """<header>
+  <img src="/logo.svg" />
+  <span>Bloom</span>
+  <a href="https://instagram.com"><svg /></a>
+</header>
+"""
+
+
+def diff_of(old: str, new: str, rel: str = "x.tsx") -> str:
+    after = ORIGINAL.replace(old, new)
+    assert after != ORIGINAL
+    return "".join(difflib.unified_diff(ORIGINAL.splitlines(True), after.splitlines(True),
+                                        f"a/{rel}", f"b/{rel}"))
+
+
+GOOD_IMG = diff_of('<img src="/logo.svg" />', '<img src="/logo.svg" alt="" />')
+GOOD_LINK = diff_of('<a href="https://instagram.com">', '<a href="https://instagram.com" aria-label="Instagram">')
+EMPTY_LINK = diff_of('<a href="https://instagram.com">', '<a href="https://instagram.com" aria-label="">')
+BROKEN = diff_of("</header>", "</header")
+
+IMG = {"id": "img1", "rule": "image-alt", "selector": "img", "html": "<img>", "help": "Images need alt"}
+LINK = {"id": "link1", "rule": "link-name", "selector": "a", "html": "<a>", "help": "Links need text"}
+
+
+class FakeSite:
+    """Pretends to build and scan the page made from x.tsx."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def __call__(self, contents: dict[str, str]) -> Check:
+        self.calls += 1
+        text = contents.get("x.tsx", ORIGINAL)
+        if "</header\n" in text or text.endswith("</header"):
+            return Check(False, "Error: Expression expected at x.tsx:5")
+        issues = {}
+        if 'alt=""' not in text:
+            issues["img1"] = IMG
+        if 'aria-label=""' in text:
+            issues["link2"] = {**LINK, "id": "link2", "html": '<a aria-label="">'}  # same element, changed
+        elif 'aria-label="Instagram"' not in text:
+            issues["link1"] = LINK
+        if "NEWBUG" in text:
+            issues["new1"] = {"id": "new1", "rule": "region", "selector": "div", "html": "<div>", "help": "x"}
+        return Check(True, "ok", issues)
+
+
+def fix(rule_issue: dict, diff: str) -> dict:
+    return {"location": f"x.tsx:{2 if rule_issue is IMG else 4}", "file": "x.tsx",
+            "line": 2 if rule_issue is IMG else 4, "rules": [rule_issue["rule"]],
+            "issue_ids": [rule_issue["id"]], "status": "fixed", "summary": "", "diff": diff}
+
+
+LOCATED = {"issues": [IMG, LINK], "locations": [
+    {"file": "x.tsx", "line": 2, "issues": ["img1"], "rules": ["image-alt"]},
+    {"file": "x.tsx", "line": 4, "issues": ["link1"], "rules": ["link-name"]}]}
+
+
+class FakeClaude:
+    """Retry fixer: returns the scripted diffs in order, and records the feedback."""
+
+    def __init__(self, *diffs):
+        self.diffs = list(diffs)
+        self.feedback = []
+
+    def __call__(self, task, feedback):
+        self.feedback.append(feedback)
+        d = self.diffs.pop(0)
+        if isinstance(d, Exception):
+            raise d
+        return SimpleNamespace(status="fixed", diff=d, summary="retried", cost_usd=0.01, error=None)
+
+
+def verifier(site, claude=None, retries=2):
+    return Verifier(site, lambda rel: ORIGINAL, LOCATED, retry_fixer=claude, max_retries=retries)
+
+
+class VerifyTests(unittest.TestCase):
+    def test_all_good_in_one_build(self):
+        site = FakeSite()
+        v = verifier(site)
+        results = v.run([fix(IMG, GOOD_IMG), fix(LINK, GOOD_LINK)])
+        self.assertEqual([r.status for r in results], ["verified", "verified"])
+        self.assertEqual(site.calls, 2)  # baseline + one combined check: the fast path
+        patch = v.combined_patch(results)
+        self.assertIn('alt=""', patch)
+        self.assertIn('aria-label="Instagram"', patch)
+
+    def test_bad_fix_fails_good_fix_kept(self):
+        results = verifier(FakeSite()).run([fix(IMG, GOOD_IMG), fix(LINK, EMPTY_LINK)])
+        self.assertEqual([r.status for r in results], ["verified", "failed"])
+        self.assertIn("still there", results[1].reason)
+        self.assertEqual(results[1].diff, "")  # a failed fix is never in the patch
+
+    def test_build_failure(self):
+        results = verifier(FakeSite()).run([fix(IMG, BROKEN)])
+        self.assertEqual(results[0].status, "failed")
+        self.assertIn("Expression expected", results[0].reason)
+
+    def test_retry_fixes_it_with_feedback(self):
+        claude = FakeClaude(GOOD_LINK)
+        results = verifier(FakeSite(), claude).run([fix(LINK, EMPTY_LINK)])
+        r = results[0]
+        self.assertEqual(r.status, "verified")
+        self.assertEqual([a["source"] for a in r.attempts], ["fixer", "retry"])
+        self.assertIn('aria-label=""', claude.feedback[0])  # Claude sees its previous diff...
+        self.assertIn("still there", claude.feedback[0])  # ...and why it failed
+        self.assertIn("Instagram", r.diff)
+        self.assertEqual(r.retry_cost_usd, 0.01)
+
+    def test_max_two_retries_then_reason(self):
+        claude = FakeClaude(EMPTY_LINK, BROKEN, GOOD_LINK)
+        r = verifier(FakeSite(), claude).run([fix(LINK, EMPTY_LINK)])[0]
+        self.assertEqual(r.status, "failed")
+        self.assertEqual(len(r.attempts), 3)  # first try + 2 retries
+        self.assertIn("build failed", r.reason)
+        self.assertEqual(len(claude.diffs), 1)  # the third retry was never asked for
+
+    def test_no_credentials_stops_retrying(self):
+        claude = FakeClaude(RuntimeError("Could not resolve authentication method"))
+        results = verifier(FakeSite(), claude).run([fix(IMG, BROKEN), fix(LINK, EMPTY_LINK)])
+        self.assertEqual([r.status for r in results], ["failed", "failed"])
+        self.assertIn("Claude is not available", results[1].reason)
+        self.assertEqual(len(claude.feedback), 1)  # asked once, then stopped asking
+
+    def test_new_issue_fails_the_fix(self):
+        bad = diff_of("<span>Bloom</span>", "<span>Bloom</span><div>NEWBUG</div>")
+        r = verifier(FakeSite()).run([{**fix(IMG, GOOD_IMG), "diff": GOOD_IMG + bad.replace("--- a/x.tsx\n+++ b/x.tsx\n", "")}])[0]
+        self.assertEqual(r.status, "failed")
+        self.assertIn("New issue: region", r.reason)
+
+    def test_project_that_does_not_build_stops(self):
+        site = lambda contents: Check(False, "boom")
+        with self.assertRaises(RuntimeError):
+            verifier(site).run([fix(IMG, GOOD_IMG)])
+
+
+class PatchTests(unittest.TestCase):
+    def test_apply_exact_shifted_and_crlf(self):
+        fp = parse(GOOD_IMG)[0]
+        self.assertEqual(apply(ORIGINAL, fp), ORIGINAL.replace(" />\n  <span", ' alt="" />\n  <span'))
+        shifted = "// top\n// top\n" + ORIGINAL
+        self.assertIn('alt=""', apply(shifted, fp))
+        crlf = apply(ORIGINAL.replace("\n", "\r\n"), fp)
+        self.assertIn('alt="" />\r\n', crlf)
+
+    def test_fixes_next_to_each_other(self):
+        # Both diffs were made from the original; applied one after the other they still fit (fuzz).
+        out = apply_all({"x.tsx": ORIGINAL}, [GOOD_IMG, GOOD_LINK])["x.tsx"]
+        self.assertIn('alt=""', out)
+        self.assertIn('aria-label="Instagram"', out)
+
+    def test_wrong_patch_is_refused(self):
+        with self.assertRaises(PatchError):
+            apply("something else entirely\n", parse(GOOD_IMG)[0])
+
+    def test_new_file(self):
+        d = "".join(difflib.unified_diff([], ["a\n"], "/dev/null", "b/new.tsx"))
+        self.assertEqual(apply_all({}, [d]), {"new.tsx": "a\n"})
+
+
+class HelperTests(unittest.TestCase):
+    def test_page_paths(self):
+        report = {"pages": [{"url": "http://localhost:3000/", "ok": True},
+                            {"url": "http://localhost:3000/cart", "ok": False},
+                            {"url": "http://localhost:3000/contact?x=1", "ok": True}]}
+        self.assertEqual(page_paths(report), ["/", "/contact?x=1"])
+
+    def test_clean_log(self):
+        from pathlib import Path
+        d = Path("C:/tmp/ableo-verify-x")
+        log = ("\x1b[32m▲ Next.js\x1b[0m\nCreating build\n> Build error occurred\n"
+               f"./components/A.tsx:3 Error: bad\n    at foo ({d}/node_modules/x.js:1)\n")
+        out = clean_log(log, d)
+        self.assertTrue(out.startswith("> Build error occurred"))
+        self.assertNotIn("\x1b", out)
+        self.assertNotIn(" at foo", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

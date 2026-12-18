@@ -160,7 +160,8 @@ class Fixer:
             kwargs.update(betas=[FALLBACK_BETA], fallbacks="default")
         return self.client.beta.messages.create(**kwargs)
 
-    def fix(self, task: Task) -> FixResult:
+    def fix(self, task: Task, feedback: str | None = None) -> FixResult:
+        """Fix one location. `feedback` = why the last fix failed verification (for a retry)."""
         loc = task.location
         t0 = time.monotonic()
         before = self.ws.snapshot()
@@ -170,7 +171,10 @@ class Fixer:
             rules=sorted({i["rule"] for i in task.issues}), issue_ids=[i["id"] for i in task.issues],
             status="failed", review=task.review,
         )
-        messages: list[dict] = [{"role": "user", "content": build_task(loc, task.issues, self.policy)}]
+        prompt = build_task(loc, task.issues, self.policy)
+        if feedback:
+            prompt += "\n\n" + feedback
+        messages: list[dict] = [{"role": "user", "content": prompt}]
         flag: dict | None = None
         final_text = ""
 
