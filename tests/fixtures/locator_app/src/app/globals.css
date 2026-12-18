@@ -1,0 +1,9 @@
+:root {
+  --muted: #9ca3af;
+  --brand: #2563eb;
+}
+
+.footer-note {
+  font-size: 0.875rem;
+  color: var(--muted);
+}

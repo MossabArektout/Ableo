@@ -71,3 +71,19 @@ Some single issues get flagged even when their rule is fixable:
 
 - **The code isn't in the repo**: third-party widgets (chat, cookie banners, embeds), CMS content, files in `node_modules`.
 - **The fix didn't verify**: still failing, a new issue appeared, or the build broke, after 2 retries. The PR says what was tried.
+
+## Locator
+
+Maps each scanner issue to the source file and line that made it, so the fixer knows where to edit.
+
+```powershell
+python -m locator results/scan.json --repo test-site        # saves results/located.json
+```
+
+- **Fingerprint matching:** reads axe's HTML (tag, classes, attributes, text) and scores every JSX/HTML element in the repo. Rare clues count more than common ones (a class used once beats `flex` used 900 times).
+- **Uses the page:** maps the URL to its Next.js route (app/ and pages/ routers, route groups, dynamic segments), follows imports (incl. `@/` aliases from tsconfig) and looks in the files that page renders first.
+- **Real-app patterns:** shared components (points at the usage, e.g. `<Button className="close-btn">`, and keeps the definition), `next/image` and `next/link`, CSS modules, Tailwind, the viewport setting, page metadata.
+- **Color bugs:** also finds the CSS line that sets the failing color (CSS, SCSS nesting, CSS variables), or the utility class on the element.
+- **Honest:** every match has a confidence (high, medium, low, none) and its reasons. If nothing specific matches (third-party widget, CMS content), it says "not found" instead of guessing.
+- **Grouped:** `locations` lists each source line once, e.g. 3 product cards = 1 line to fix.
+- **Scale:** tested on a generated repo with 3,000 files and 123,000 elements: 3 s to index, a few ms per issue with a unique clue.
