@@ -45,6 +45,7 @@ class VerifyResult:
     diff: str = ""
     attempts: list[dict] = field(default_factory=list)
     retry_cost_usd: float = 0.0
+    reviewer: dict | None = None  # the Reviewer agent's verdict, if it ran
 
 
 Checker = Callable[[dict[str, str]], Check]  # file contents -> Check
@@ -205,6 +206,8 @@ class Verifier:
                                "reason": f"Claude's retry ended as {fix.status}: {fix.error or fix.summary}"})
             return None
         r.summary = fix.summary
+        if getattr(fix, "reviewer", None):
+            r.reviewer = fix.reviewer
         return fix.diff
 
     def _task(self, r: VerifyResult) -> Any:
@@ -274,7 +277,8 @@ class Verifier:
     def _new_result(self, f: dict) -> VerifyResult:
         return VerifyResult(location=f["location"], file=f.get("file"), line=f.get("line"),
                             rules=f.get("rules", []), issue_ids=f.get("issue_ids", []),
-                            status="failed", summary=f.get("summary", ""), review=f.get("review", False))
+                            status="failed", summary=f.get("summary", ""), review=f.get("review", False),
+                            reviewer=f.get("reviewer"))
 
     def combined_patch(self, results: list[VerifyResult]) -> str:
         contents = self._contents([r.diff for r in results if r.status == "verified"])

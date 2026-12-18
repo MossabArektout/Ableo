@@ -23,13 +23,16 @@ def report(results_dir: Path, repo_dir: Path, github: str, *, dry_run: bool = Fa
     verify = _load(results_dir / "verified.json")
     located = _load(results_dir / "located.json")
     scan = _load(results_dir / "scan.json")
-    fixes_file = results_dir / "fixes" / "fixes.json"
+    fixes_file = results_dir / "fixes" / "reviewed.json"
+    if not fixes_file.is_file():
+        fixes_file = results_dir / "fixes" / "fixes.json"
     fixes = _load(fixes_file) if fixes_file.is_file() else {}
     patch = results_dir / "verified.patch"
 
     verified = [r for r in verify["results"] if r["status"] == "verified"]
     fixer = {"by": fixes.get("fixed_by") or f"Claude ({fixes.get('model', '?')})",
              "cost_usd": (fixes.get("summary", {}).get("cost_usd") or 0)
+             + (fixes.get("summary", {}).get("review_cost_usd") or 0)
              + (verify.get("summary", {}).get("retry_cost_usd") or 0)}
     title = pr_title(sum(len(r["issue_ids"]) for r in verified))
     body = pr_body(verify, located, scan, fixer)

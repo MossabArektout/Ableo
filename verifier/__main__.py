@@ -35,6 +35,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--env-file", type=Path, help="settings for the build, e.g. public keys (KEY=value lines)")
     p.add_argument("--retries", type=int, default=2, help="Claude retries per failed fix (default: 2)")
     p.add_argument("--no-retry", action="store_true", help="never call Claude: only judge the fixes")
+    p.add_argument("--no-review", action="store_true", help="don't send Claude's retries to the Reviewer agent")
     p.add_argument("--keep-sandbox", action="store_true", help="don't delete the sandbox copy (for debugging)")
     args = p.parse_args(argv)
 
@@ -56,7 +57,8 @@ def main(argv: list[str] | None = None) -> int:
     if not fixed:
         return _err("no fixed results in the fixes file")
 
-    retry_fixer = None if args.no_retry else _make_retry_fixer(repo, fixes_report)
+    retry_fixer = None if args.no_retry else _make_retry_fixer(repo, fixes_report, located,
+                                                                 review=not args.no_review)
     env = {}
     if args.env_file:
         from dotenv import dotenv_values
@@ -102,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-def _make_retry_fixer(repo: Path, fixes_report: dict):
+def _make_retry_fixer(repo: Path, fixes_report: dict, located: dict, review: bool = True):
     """Claude retries: a fresh fixer on the untouched repo for each try."""
     from fixer.agent import Fixer, load_policy
     from fixer.workspace import Workspace
@@ -122,7 +124,14 @@ def _make_retry_fixer(repo: Path, fixes_report: dict):
         ws = Workspace(repo)
         ws.changes = dict(base_contents)
         ws.new_files = {rel for rel in base_contents if not (repo / rel).exists()}
-        return Fixer(client, ws, policy, model=model, effort=effort).fix(task, feedback)
+        fix = Fixer(client, ws, policy, model=model, effort=effort).fix(task, feedback)
+        if not review or fix.status != "fixed":
+            return fix
+        # A retry is a new fix: the Reviewer checks it too (one round, no extra refix here).
+        from types import SimpleNamespace
+        from reviewer.agent import Reviewer, review_loop
+        out = review_loop(task, fix, Reviewer(client, repo, model=model, effort=effort), None, max_rounds=0)
+        return SimpleNamespace(**{**out, "cost_usd": (fix.cost_usd or 0) + out["review_cost_usd"]})
     return retry
 
 

@@ -142,3 +142,20 @@ pushes, and opens a PR with one section per fix (problem, fix, proof, diff), plu
 **Safety:** only repos owned by the token's user, with push access. Never pushes to the default branch,
 never force-pushes. The token (`GITHUB_TOKEN` in `.env`) is used per command and never saved in the clone.
 Clones live in `work/` (gitignored).
+
+## Reviewer
+
+A second Claude agent judges each fix before it is verified: the Verifier checks that a fix **works**,
+the Reviewer checks that it is **good** (true, useful names and alt text; no hiding things from axe;
+minimal; follows the project's patterns).
+
+```powershell
+python -m reviewer results/fixes/fixes.json --repo test-site --dry-run   # see its prompt
+python -m reviewer results/fixes/fixes.json --repo test-site             # -> results/fixes/reviewed.json
+```
+
+- **Tools:** Anthropic's text editor in **read-only** mode (`view` only, enforced in code), `search_code`,
+  and `submit_review` (approve / reject + reason + suggestion). It sees the files with the fix applied.
+- **Rejected fix:** goes back to the Fixer with the reason and suggestion, max 2 rounds. Still rejected: not in the PR.
+- The Verifier's retries are reviewed too. The PR shows the verdict for each fix.
+- In the pipeline it is step 6/8; skip it with `--no-review`.

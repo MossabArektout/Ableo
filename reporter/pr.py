@@ -95,6 +95,13 @@ def _fix_section(n: int, r: dict, issues: dict) -> list[str]:
         out.append(f"- ...and {len(its) - 3} more instance(s) of the same code")
     if r.get("summary"):
         out.append(f"- **Fix:** {r['summary']}")
+    rv = r.get("reviewer")
+    if rv and rv.get("verdict") == "approve":
+        out.append(f"- **Reviewed:** approved by the Reviewer agent: {rv.get('reason', '')}")
+    elif rv:
+        out.append("- **Reviewed:** not reviewed (the Reviewer agent had an error); please review carefully.")
+    else:
+        out.append("- **Reviewed:** no AI review was run for this fix; please review carefully.")
     tries = len(r.get("attempts", []))
     out.append(f"- **Verified:** build passes, issue gone, no new issues"
                + (f" (after {tries} attempts)" if tries > 1 else ""))

@@ -5,7 +5,7 @@
     python -m pipeline you/your-app --dry-run                   # everything except the PR
     python -m pipeline you/your-app --env-file work/app.env     # build settings (public keys...)
 
-Steps: clone -> install -> build + serve -> scan -> locate -> fix (Claude) -> verify -> PR.
+Steps: clone -> install -> build + serve -> scan -> locate -> fix (Claude) -> review (Claude) -> verify -> PR.
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--family", action="append", default=[], help="only fix these families")
     p.add_argument("--limit", type=int, help="fix at most N locations")
     p.add_argument("--fixes", type=Path, help="use this fixes.json instead of calling Claude")
+    p.add_argument("--no-review", action="store_true", help="skip the Reviewer agent")
     p.add_argument("--dry-run", action="store_true", help="do everything except push and open the PR")
     p.add_argument("--draft", action="store_true", help="open the PR as a draft")
     args = p.parse_args(argv)
@@ -54,12 +55,12 @@ def main(argv: list[str] | None = None) -> int:
         results.mkdir(parents=True, exist_ok=True)
         env = {k: v for k, v in dotenv_values(args.env_file).items() if v is not None} if args.env_file else {}
 
-        step("1/7 Clone")
+        step("1/8 Clone")
         clone = prepare_clone(owner, name, args.work, gh)
-        step("2/7 Install packages")
+        step("2/8 Install packages")
         install(clone)
 
-        step("3/7 Build, serve and scan")
+        step("3/8 Build, serve and scan")
         from verifier.sandbox import Sandbox, default_commands
         build, start = default_commands(clone)
         site = Sandbox.in_place(clone, build, start, env=env)
@@ -71,10 +72,10 @@ def main(argv: list[str] | None = None) -> int:
                             "--out", str(results / "scan.json")])
         _rewrite_urls(results / "scan.json", url)
 
-        step("4/7 Locate in the code")
+        step("4/8 Locate in the code")
         run("locator", [str(results / "scan.json"), "--repo", str(clone), "--out", str(results / "located.json")])
 
-        step("5/7 Fix")
+        step("5/8 Fix")
         fixes = results / "fixes" / "fixes.json"
         if args.fixes:
             fixes.parent.mkdir(parents=True, exist_ok=True)
@@ -86,12 +87,22 @@ def main(argv: list[str] | None = None) -> int:
             run("fixer", [str(results / "located.json"), "--repo", str(clone),
                           "--out", str(results / "fixes"), *extra])
 
-        step("6/7 Verify")
+        step("6/8 Review")
+        if args.no_review:
+            print("Skipped (--no-review): the PR will say these fixes had no AI review.")
+        else:
+            run("reviewer", [str(fixes), "--repo", str(clone), "--located", str(results / "located.json")])
+            fixes = fixes.with_name("reviewed.json")
+        if fixes.with_name("reviewed.json").exists() and args.no_review:
+            fixes.with_name("reviewed.json").unlink()  # don't let an old review leak into this PR
+
+        step("7/8 Verify")
         run("verifier", [str(fixes), "--repo", str(clone), "--located", str(results / "located.json"),
                          "--scan", str(results / "scan.json"), "--out", str(results),
-                         *(["--env-file", str(args.env_file)] if args.env_file else [])])
+                         *(["--env-file", str(args.env_file)] if args.env_file else []),
+                         *(["--no-review"] if args.no_review else [])])
 
-        step("7/7 Pull request")
+        step("8/8 Pull request")
         from reporter.__main__ import report
         pr = report(results, clone, f"{owner}/{name}", dry_run=args.dry_run, draft=args.draft)
     except (ReportError, StepFailed, RuntimeError) as exc:
