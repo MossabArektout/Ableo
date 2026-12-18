@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "test-site/public/map.html"
+        ],
+        "createdAt": "2026-12-18T16:46:23.385Z",
+        "reason": "Claude decided: test fixture page in an intentionally broken a11y test site; coffee-shop brand color, not a real design"
+      }
+    ]
+  }
+}
