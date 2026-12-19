@@ -1,0 +1,20 @@
+# Local services for Ableo's backend (step 17). Start:  docker compose up -d
+# Only this computer can reach them (127.0.0.1). At launch: Supabase (Postgres) instead.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ableo
+      POSTGRES_PASSWORD: ableo          # local development only, never used in production
+      POSTGRES_DB: ableo
+    ports:
+      - "127.0.0.1:5433:5432"           # 5433: port 5432 is often taken by a local Postgres
+    volumes:
+      - ableo-pg:/var/lib/postgresql/data   # the data survives restarts
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ableo"]
+      interval: 2s
+      retries: 15
+
+volumes:
+  ableo-pg:
