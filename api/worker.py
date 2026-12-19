@@ -10,7 +10,9 @@ This program does the slow part in the background:  queued -> running -> done / 
     data/runs/<run id>/pipeline.log     everything the pipeline printed
     data/runs/<run id>/results/         scan.json, located.json, fixes/, verified.json ...
     data/runs/<run id>/summary.json     the outcome (ok, PR link, cost, error)
-The clone and its Docker packages volume are deleted when the run ends.
+17.6: the pipeline is a LangGraph graph with checkpoints in Postgres (thread = run id). A failed
+run keeps its clone and packages; POST /runs/{id}/resume puts it back in the queue and it goes on
+after its last finished step. The clone and packages volume are deleted once a run is done.
 
 Settings (environment): ABLEO_DATA_DIR (default data/), ABLEO_RUN_MAX_COST (USD, default 5),
 ABLEO_FAKE_JOB=1 (a 3-second fake run instead of the pipeline, to try the queue without Docker).
@@ -82,9 +84,13 @@ def run_dirs(run_id: str) -> RunDirs:
 
 
 def pipeline_command(run: dict, dirs: RunDirs, extra: list[str] | tuple = ()) -> list[str]:
+    """The pipeline for this run. Checkpoints (LangGraph, in Postgres) use the run id as thread:
+    a resumed run goes on after its last finished step, with what is left of its budget."""
     return [sys.executable, "-m", "pipeline", run["repo"],
             "--results", str(dirs.results), "--work", str(dirs.work), "--summary", str(dirs.summary),
             "--cleanup", "--max-cost", os.environ.get("ABLEO_RUN_MAX_COST", "5"),
+            "--thread", run["id"],  # the checkpoint database comes in ABLEO_CHECKPOINT_URL
+            "--spent-before", str(run.get("cost_usd") or 0),
             *(["--dry-run"] if run["dry_run"] else []), *extra]
 
 
@@ -98,27 +104,32 @@ async def pipeline_work(run: dict, extra_args: list[str] | tuple = (), env: dict
     dirs = run_dirs(run["id"])
     dirs.base.mkdir(parents=True, exist_ok=True)
     cmd = pipeline_command(run, dirs, extra_args)
-    proc_env = {**os.environ, **(env or {}), "ABLEO_RUN_ID": run["id"], "PYTHONIOENCODING": "utf-8"}
-    with open(dirs.log, "wb") as out:
+    proc_env = {**os.environ, **(env or {}), "ABLEO_RUN_ID": run["id"], "PYTHONIOENCODING": "utf-8",
+                "ABLEO_CHECKPOINT_URL": db.database_url()}  # not in the command: it has the password
+    dirs.summary.unlink(missing_ok=True)  # an earlier attempt's outcome must not be read as this one's
+    with open(dirs.log, "ab") as out:  # append: a resumed run keeps the log of its earlier attempts
+        out.write(f"\n##### attempt {run.get('attempts', 1)}\n".encode())
+        out.flush()
         proc = await asyncio.create_subprocess_exec(
             *cmd, cwd=ROOT, stdout=out, stderr=subprocess.STDOUT, env=proc_env,
             start_new_session=sys.platform != "win32")
         try:
             code = await proc.wait()
         except asyncio.CancelledError:  # timeout or shutdown: stop the pipeline and its containers
-            await asyncio.to_thread(_stop_run, proc.pid, run["id"], dirs)
+            await asyncio.to_thread(_stop_run, proc.pid, run["id"])
             raise
-        finally:
-            await asyncio.to_thread(_remove_folder, dirs.work)
     summary = _read_json(dirs.summary)
     if code != 0 or not summary.get("ok"):
+        # The clone and its packages stay: resuming the run needs them (POST /runs/{id}/resume).
         raise RunFailed(summary.get("error") or _tail(dirs.log) or f"the pipeline exited with code {code}",
                         summary.get("cost_usd"))
+    await asyncio.to_thread(_remove_folder, dirs.work)  # done: the clone is not needed any more
     return {"cost_usd": summary.get("cost_usd"), "pr_url": summary.get("pr_url")}
 
 
-def _stop_run(pid: int, run_id: str, dirs: RunDirs) -> None:
-    """Kill the pipeline and everything it started, including its Docker containers and volume."""
+def _stop_run(pid: int, run_id: str) -> None:
+    """Kill the pipeline and everything it started, including its Docker containers.
+    The clone and its packages volume stay, so the run can be resumed."""
     if sys.platform == "win32":
         subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
     else:
@@ -131,9 +142,6 @@ def _stop_run(pid: int, run_id: str, dirs: RunDirs) -> None:
                          capture_output=True, text=True).stdout.split()
     if ids:
         subprocess.run(["docker", "rm", "-f", *ids], capture_output=True)
-    from verifier.sandbox import volume_name
-    for clone in dirs.work.glob("*") if dirs.work.is_dir() else []:
-        subprocess.run(["docker", "volume", "rm", "-f", volume_name(clone)], capture_output=True)
 
 
 def _remove_folder(path: Path) -> None:

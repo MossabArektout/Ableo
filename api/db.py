@@ -17,7 +17,9 @@ from psycopg_pool import ConnectionPool
 
 LOCAL_URL = "postgresql://ableo:ableo@127.0.0.1:5433/ableo"
 SCHEMA = Path(__file__).with_name("schema.sql")
-_COLUMNS = "id::text, repo, dry_run, status, created_at, started_at, finished_at, cost_usd::float, pr_url, error"
+_COLUMNS = ("id::text, repo, dry_run, status, created_at, started_at, finished_at, cost_usd::float, pr_url, "
+            "error, attempts")
+STUCK_AFTER = "35 minutes"  # a run "running" this long has lost its worker (the job limit is 30 minutes)
 
 
 def database_url() -> str:
@@ -71,10 +73,22 @@ def start_run(pool: ConnectionPool, run_id: str) -> dict | None:
 
 def finish_run(pool: ConnectionPool, run_id: str, status: str, *, cost_usd: float | None = None,
                pr_url: str | None = None, error: str | None = None) -> dict | None:
-    """running -> done / failed, with what the run produced."""
+    """running -> done / failed, with what the run produced. The cost ADDS to earlier attempts'."""
     if status not in ("done", "failed"):
         raise ValueError(f"a finished run is done or failed, not {status!r}")
     with pool.connection() as conn:
         return conn.execute(
-            f"UPDATE runs SET status = %s, finished_at = now(), cost_usd = %s, pr_url = %s, error = %s "
-            f"WHERE id = %s RETURNING {_COLUMNS}", (status, cost_usd, pr_url, error, run_id)).fetchone()
+            f"UPDATE runs SET status = %s, finished_at = now(), pr_url = %s, error = %s, "
+            f"cost_usd = CASE WHEN %s::numeric IS NULL THEN cost_usd ELSE COALESCE(cost_usd, 0) + %s::numeric END "
+            f"WHERE id = %s RETURNING {_COLUMNS}",
+            (status, pr_url, error, cost_usd, cost_usd, run_id)).fetchone()
+
+
+def requeue_run(pool: ConnectionPool, run_id: str) -> dict | None:
+    """failed (or stuck "running" after its worker died) -> queued again, to resume. None = not allowed."""
+    with pool.connection() as conn:
+        return conn.execute(
+            f"UPDATE runs SET status = 'queued', error = NULL, finished_at = NULL, attempts = attempts + 1 "
+            f"WHERE id = %s AND (status = 'failed' OR "
+            f"(status = 'running' AND started_at < now() - interval '{STUCK_AFTER}')) "
+            f"RETURNING {_COLUMNS}", (run_id,)).fetchone()

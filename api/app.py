@@ -7,6 +7,7 @@
 17.1: the endpoints.  17.2: runs are stored in Postgres (api/db.py), so a restart keeps them.
 17.3: each new run goes into the Redis queue; the worker (api/worker.py) picks it up.
 17.5: what a run found and did: /results, /issues, /log, /pr (read from data/runs/<id>/).
+17.6: POST /runs/{id}/resume: a failed run goes on after its last finished step (LangGraph checkpoints).
 """
 
 from __future__ import annotations
@@ -73,6 +74,7 @@ class Run(BaseModel):
     cost_usd: float | None = None
     pr_url: str | None = None
     error: str | None = None
+    attempts: int = 1
 
 
 # ---------------------------------------------------------------- endpoints
@@ -107,6 +109,24 @@ def list_runs(request: Request, limit: int = 50) -> list[Run]:
 @app.get("/runs/{run_id}", response_model=Run)
 def get_run(run_id: str, request: Request) -> Run:
     return _run_or_404(run_id, request)
+
+
+@app.post("/runs/{run_id}/resume", status_code=202, response_model=Run)
+async def resume_run(run_id: str, request: Request) -> Run:
+    """Try a failed run again. It goes on after its last finished step (the earlier steps and the
+    Claude work they paid for are kept), with what is left of its budget. 409 if it can't resume."""
+    run = _run_or_404(run_id, request)
+    pool = request.app.state.pool
+    row = await asyncio.to_thread(db.requeue_run, pool, run.id)
+    if row is None:
+        raise HTTPException(status_code=409, detail=f"a {run.status} run can't be resumed: only failed runs "
+                            f"(or runs stuck in running for over {db.STUCK_AFTER})")
+    try:  # a new job id per attempt: arq remembers finished job ids for a while
+        await request.app.state.queue.enqueue_job("run_job", row["id"], _job_id=f"{row['id']}:{row['attempts']}")
+    except Exception as exc:
+        await asyncio.to_thread(db.finish_run, pool, row["id"], "failed", error=f"queue unavailable: {exc}")
+        raise HTTPException(status_code=503, detail="the job queue is not available, try again later") from None
+    return Run(**row)
 
 
 # ---------------------------------------------------------------- results of a run (17.5)

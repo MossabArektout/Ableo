@@ -15,5 +15,8 @@ CREATE TABLE IF NOT EXISTS runs (
 );
 
 -- "newest runs first" and "runs of this repo" stay fast with many rows
+-- 17.6: a failed run can be resumed; attempts counts the tries
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 1;
+
 CREATE INDEX IF NOT EXISTS runs_created_at_idx ON runs (created_at DESC);
 CREATE INDEX IF NOT EXISTS runs_repo_idx ON runs (repo);

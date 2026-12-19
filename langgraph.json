@@ -1,0 +1,6 @@
+{
+  "dependencies": ["."],
+  "graphs": {
+    "ableo": "./pipeline/graph.py:graph"
+  }
+}
