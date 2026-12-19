@@ -6,6 +6,7 @@
 
 17.1: the endpoints.  17.2: runs are stored in Postgres (api/db.py), so a restart keeps them.
 17.3: each new run goes into the Redis queue; the worker (api/worker.py) picks it up.
+17.5: what a run found and did: /results, /issues, /log, /pr (read from data/runs/<id>/).
 """
 
 from __future__ import annotations
@@ -17,13 +18,14 @@ from datetime import datetime
 from typing import Literal
 
 from arq import create_pool
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field, field_validator
 
 from reporter.github import ReportError, parse_repo
 
-from . import db
-from .worker import redis_settings
+from . import db, results
+from .worker import redis_settings, run_dirs
 
 
 @asynccontextmanager
@@ -104,8 +106,80 @@ def list_runs(request: Request, limit: int = 50) -> list[Run]:
 
 @app.get("/runs/{run_id}", response_model=Run)
 def get_run(run_id: str, request: Request) -> Run:
+    return _run_or_404(run_id, request)
+
+
+# ---------------------------------------------------------------- results of a run (17.5)
+
+
+class Issue(BaseModel):
+    id: str
+    rule: str | None
+    impact: str | None
+    help: str | None = None
+    pages: list[str]
+    html: str
+    file: str | None
+    line: int | None
+    confidence: str | None = None
+    outcome: Literal["fixed", "fix_failed", "needs_human", "not_located", "ignored", "open"]
+    outcome_text: str
+    reason: str | None = None
+
+
+class RunResults(BaseModel):
+    run: Run
+    stage: str | None = Field(description="last pipeline step that finished: scan, locate, fix, review, verify, pr")
+    pages: dict | None
+    issues: dict | None
+    fixes: dict | None
+    verification: dict | None
+    outcomes: dict[str, int] | None = None
+    pr_text: bool
+
+
+@app.get("/runs/{run_id}/results", response_model=RunResults)
+def get_results(run_id: str, request: Request) -> RunResults:
+    """The numbers: pages scanned, issues found / located / fixed / verified. Partial while running."""
+    run = _run_or_404(run_id, request)
+    return RunResults(run=run, **results.run_results(run_dirs(run.id)))
+
+
+@app.get("/runs/{run_id}/issues", response_model=list[Issue])
+def get_issues(run_id: str, request: Request, outcome: str | None = None,
+               limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)) -> list[Issue]:
+    """Each issue with its file and line and what happened to it, most serious first."""
+    run = _run_or_404(run_id, request)
+    issues = results.run_issues(run_dirs(run.id))
+    if outcome:
+        issues = [i for i in issues if i["outcome"] == outcome]
+    return [Issue(**i) for i in issues[offset:offset + limit]]
+
+
+@app.get("/runs/{run_id}/log", response_class=PlainTextResponse)
+def get_log(run_id: str, request: Request, lines: int = Query(200, ge=1, le=5000)) -> str:
+    """The end of what the pipeline printed: to see what happened, or why it failed."""
+    run = _run_or_404(run_id, request)
+    text = results.log_tail(run_dirs(run.id), lines)
+    if text is None:
+        raise HTTPException(status_code=404, detail="no log yet: the run has not started")
+    return text
+
+
+@app.get("/runs/{run_id}/pr", response_class=PlainTextResponse)
+def get_pr(run_id: str, request: Request) -> PlainTextResponse:
+    """The pull request text (Markdown). Also there for dry runs, which open no PR."""
+    run = _run_or_404(run_id, request)
+    text = results.pr_text(run_dirs(run.id))
+    if text is None:
+        raise HTTPException(status_code=404, detail="no PR text: the run did not reach the pull request step")
+    return PlainTextResponse(text, media_type="text/markdown; charset=utf-8")
+
+
+def _run_or_404(run_id: str, request: Request) -> Run:
+    """The run, or 404. Checking the id is a real UUID also keeps it safe to use in a folder path."""
     try:
-        uuid.UUID(run_id)
+        run_id = str(uuid.UUID(run_id))
     except ValueError:
         raise HTTPException(status_code=404, detail="no run with this id") from None
     row = db.get_run(request.app.state.pool, run_id)
