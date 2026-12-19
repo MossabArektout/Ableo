@@ -5,6 +5,7 @@
     python -m pipeline you/your-app --dry-run                   # everything except the PR
     python -m pipeline you/your-app --env-file work/app.env     # build settings (public keys...)
     python -m pipeline you/your-app --max-cost 2                # spend at most $2 on Claude (0 = no limit)
+    python -m pipeline you/your-app --sandbox local             # no Docker: only for repos you trust
 
 Steps: clone -> install -> build + serve -> scan -> locate -> plan + fix in parallel (Claude)
        -> review (Claude) -> verify -> PR.
@@ -42,6 +43,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-review", action="store_true", help="skip the Reviewer agent")
     p.add_argument("--dry-run", action="store_true", help="do everything except push and open the PR")
     p.add_argument("--draft", action="store_true", help="open the PR as a draft")
+    p.add_argument("--sandbox", choices=["docker", "local"], default="docker",
+                   help="where the repo's install/build/start run: docker (default, safe) or local (trusted repos only)")
     p.add_argument("--max-cost", type=float, default=5.0,
                    help="most USD to spend on Claude in this run, 0 = no limit (default: 5)")
     args = p.parse_args(argv)
@@ -53,6 +56,18 @@ def main(argv: list[str] | None = None) -> int:
     from fixer.budget import BUDGET, set_limit
     set_limit(args.max_cost or None)
     print(f"Claude budget: {'$%.2f' % args.max_cost if args.max_cost else 'no limit'}")
+
+    from verifier.sandbox import DockerOptions, Sandbox, default_commands, docker_available
+    docker = None
+    if args.sandbox == "docker":
+        ok, info = docker_available()
+        if not ok:
+            print(f"Stopped: {info}. Or pass --sandbox local for a repo you trust.", file=sys.stderr)
+            return 2
+        docker = DockerOptions()
+        print(f"Sandbox: Docker {info}, image {docker.image}")
+    else:
+        print("Sandbox: LOCAL. The repo's code runs on this computer (without our API keys).")
 
     t0 = time.monotonic()
     try:
@@ -67,13 +82,16 @@ def main(argv: list[str] | None = None) -> int:
 
         step("1/8 Clone")
         clone = prepare_clone(owner, name, args.work, gh)
+        build, start = default_commands(clone)
+        site = Sandbox.in_place(clone, build, start, env=env, docker=docker)
+
         step("2/8 Install packages")
-        install(clone)
+        ok, log = site.install()
+        print(log.splitlines()[-1] if ok and log else "")
+        if not ok:
+            raise StepFailed("install failed:\n" + log)
 
         step("3/8 Build, serve and scan")
-        from verifier.sandbox import Sandbox, default_commands
-        build, start = default_commands(clone)
-        site = Sandbox.in_place(clone, build, start, env=env)
         ok, log = site.build()
         if not ok:
             raise ReportError("the project does not build:\n" + log)
@@ -112,6 +130,7 @@ def main(argv: list[str] | None = None) -> int:
         run("verifier", [str(fixes), "--repo", str(clone), "--located", str(results / "located.json"),
                          "--scan", str(results / "scan.json"), "--out", str(results),
                          *(["--env-file", str(args.env_file)] if args.env_file else []),
+                         "--sandbox", args.sandbox,
                          *(["--no-review"] if args.no_review else [])])
 
         step("8/8 Pull request")
@@ -167,24 +186,6 @@ def prepare_clone(owner: str, name: str, work: Path, gh) -> Path:
     else:
         _git(clone, "pull", "-q", "--ff-only")
     return clone
-
-
-def install(clone: Path) -> None:
-    if (clone / "node_modules").is_dir():
-        print("node_modules already there: skipping install")
-        return
-    if (clone / "pnpm-lock.yaml").exists():
-        cmd = "pnpm install --frozen-lockfile"
-    elif (clone / "yarn.lock").exists():
-        cmd = "yarn install --frozen-lockfile"
-    elif (clone / "package-lock.json").exists():
-        cmd = "npm ci --no-audit --no-fund"
-    else:
-        cmd = "npm install --no-audit --no-fund"
-    print(cmd)
-    r = subprocess.run(cmd, shell=True, cwd=clone)
-    if r.returncode != 0:
-        raise StepFailed(f"install failed: {cmd}")
 
 
 def _git(cwd: Path, *args: str) -> str:

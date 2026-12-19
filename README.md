@@ -180,3 +180,13 @@ python -m orchestrator results/located.json --repo test-site --no-ai-plan   # si
 4. **Parallel:** lanes run at the same time (`--workers 4`); inside a lane, groups run in order.
 
 The Reviewer also reviews in parallel (`--workers`).
+
+## Sandbox (safety)
+
+A stranger's repo runs its own code during `install` and `build`. Ableo keeps that code away from your computer and your keys (`verifier/sandbox.py`):
+
+- **Docker (default, `--sandbox docker`):** install, build and start run in a `node:22` container that only sees the project folder. Limits: 4 GB memory, 2 CPUs, 1024 processes, no Linux capabilities, no root, no new privileges. The site is published on `127.0.0.1` only. `node_modules` lives in a Docker volume (`ableo-nm-...`), so Linux packages never mix with the host's, and the verifier's copies reuse it.
+- **No secrets:** `ANTHROPIC_API_KEY`, `GITHUB_TOKEN` and the rest of your environment never reach the repo's commands. A container gets only the `--env-file` settings (by name, so values are not in the process list); a local run gets a short allowlist (`PATH`, `TEMP`...). Only Ableo's own Python talks to Claude and GitHub.
+- **Local (`--sandbox local`):** for repos you trust, e.g. the test site. Still no secrets.
+
+Needs Docker Desktop running. Real container test: `$env:ABLEO_DOCKER_TEST=1; python -m unittest tests.test_sandbox`.

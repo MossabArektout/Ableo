@@ -14,7 +14,7 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .sandbox import Sandbox, default_commands
+from .sandbox import DockerOptions, Sandbox, default_commands, docker_available
 from .verify import SiteChecker, Verifier, page_paths
 
 
@@ -36,6 +36,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--retries", type=int, default=2, help="Claude retries per failed fix (default: 2)")
     p.add_argument("--no-retry", action="store_true", help="never call Claude: only judge the fixes")
     p.add_argument("--no-review", action="store_true", help="don't send Claude's retries to the Reviewer agent")
+    p.add_argument("--sandbox", choices=["docker", "local"], default="docker",
+                   help="build and serve in Docker (default) or locally (trusted repos only)")
     p.add_argument("--keep-sandbox", action="store_true", help="don't delete the sandbox copy (for debugging)")
     args = p.parse_args(argv)
 
@@ -63,11 +65,20 @@ def main(argv: list[str] | None = None) -> int:
     if args.env_file:
         from dotenv import dotenv_values
         env = {k: v for k, v in dotenv_values(args.env_file).items() if v is not None}
-    sandbox = Sandbox(repo, build, start, env=env)
+    docker = None
+    if args.sandbox == "docker":
+        ok, info = docker_available()
+        if not ok:
+            return _err(f"{info}. Or pass --sandbox local for a repo you trust.")
+        docker = DockerOptions()
+    sandbox = Sandbox(repo, build, start, env=env, docker=docker)
     t0 = time.monotonic()
     try:
         print(f"Copying the project to {sandbox.dir} ...")
         sandbox.create()
+        ok, log = sandbox.install()  # docker: reuses the packages volume; local: the copied node_modules
+        if not ok:
+            return _err("install failed:\n" + log)
         checker = SiteChecker(sandbox, paths, scan_report.get("options", {}))
         verifier = Verifier(checker, lambda rel: _read(repo, rel), located, retry_fixer=retry_fixer,
                             max_retries=args.retries, log=print)
