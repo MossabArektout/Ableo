@@ -13,6 +13,7 @@ from typing import Any, Callable
 
 from fixer.agent import (DEFAULT_EFFORT, DEFAULT_MODEL, FALLBACK_BETA, MAX_TOKENS, FixResult, Task,
                          Usage, _is_auth_error, _short_input)
+from fixer.budget import BUDGET
 from fixer.prompts import EDITOR_TOOL
 from fixer.workspace import ToolError, Workspace
 from verifier.patch import PatchError, apply_all
@@ -112,7 +113,10 @@ class Reviewer:
                                       cache_control={"type": "ephemeral"})
         if self.fallbacks:
             kwargs.update(betas=[FALLBACK_BETA], fallbacks="default")
-        return self.client.beta.messages.create(**kwargs)
+        BUDGET.check()
+        response = self.client.beta.messages.create(**kwargs)
+        BUDGET.charge(self.model, response.usage)
+        return response
 
     @staticmethod
     def _run_tool(ws: Workspace, name: str, args: dict) -> tuple[str, bool]:

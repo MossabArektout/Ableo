@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 from fixer import Fixer, Workspace, load_policy, plan
 from fixer.agent import Task
+from fixer.budget import BUDGET, set_limit
 from fixer.workspace import ToolError
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -250,6 +251,42 @@ class AgentTests(unittest.TestCase):
     def test_no_change_is_a_failure(self):
         r = Fixer(FakeClient(reply(text("Looks fine to me."), stop="end_turn")), self.ws, POLICY).fix(task())
         self.assertEqual(r.status, "failed")
+
+    def test_budget_stops_the_run(self):
+        # Each fake reply costs $0.0081 (1000 in + 200 out + 500 cache read on Opus 5.5).
+        set_limit(0.01)
+        try:
+            script = [
+                reply(edit("t1", command="view", path="components/Header.tsx")),
+                reply(edit("t2", command="str_replace", path="components/Header.tsx",
+                           old_str="height={40} />", new_str='height={40} alt="" />')),
+                reply(text("Done."), stop="end_turn"),
+            ]
+            client = FakeClient(*script)
+            r = Fixer(client, self.ws, POLICY).fix(task())
+            # 2 calls fit ($0.0162 spent, over $0.01), the 3rd is never sent
+            self.assertEqual(len(client.requests), 2)
+            self.assertEqual(r.status, "failed")
+            self.assertIn("budget reached", r.error)
+            self.assertEqual(self.ws.changes, {})  # the half-done fix is undone
+            self.assertAlmostEqual(BUDGET.spent_usd, 0.0162)
+            self.assertTrue(BUDGET.reached)
+
+            # The next task fails at once: no API call at all.
+            client2 = FakeClient(reply(text("Done."), stop="end_turn"))
+            r2 = Fixer(client2, self.ws, POLICY).fix(task())
+            self.assertEqual(client2.requests, [])
+            self.assertIn("budget reached", r2.error)
+        finally:
+            set_limit(None)
+
+    def test_no_limit_by_default(self):
+        set_limit(None)
+        loop = [reply(tool(f"t{i}", "search_code", query="x", regex=False, path_glob=None)) for i in range(5)]
+        client = FakeClient(*loop)
+        Fixer(client, self.ws, POLICY, max_turns=5).fix(task())
+        self.assertEqual(len(client.requests), 5)
+        self.assertFalse(BUDGET.reached)
 
 
 # ---------------------------------------------------------------- planning

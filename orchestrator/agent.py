@@ -16,6 +16,7 @@ from typing import Any, Callable
 
 from fixer.agent import (DEFAULT_EFFORT, DEFAULT_MODEL, FALLBACK_BETA, MAX_TOKENS, FixResult, Task, Usage,
                          _is_auth_error, _short_input)
+from fixer.budget import BUDGET
 from fixer.workspace import Workspace
 from reviewer.agent import Reviewer
 
@@ -106,7 +107,9 @@ class Planner:
                                               cache_control={"type": "ephemeral"})
                 if self.fallbacks:
                     kwargs.update(betas=[FALLBACK_BETA], fallbacks="default")
+                BUDGET.check()
                 response = self.client.beta.messages.create(**kwargs)
+                BUDGET.charge(self.model, response.usage)
                 usage.add(response.usage)
                 if response.stop_reason in ("refusal", "max_tokens"):
                     problem = f"stopped early ({response.stop_reason})"

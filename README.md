@@ -103,6 +103,7 @@ python -m fixer results/located.json --repo test-site --limit 3          # try i
 - **Input per task:** the issue, its location and confidence from the locator, and the fix strategy from `fixer/rules.json`.
 - **Output** (`results/fixes/`): `fixes.json` (status per location: fixed / flagged / failed, summary, tool calls, tokens, cost), one `.patch` per fix, and `all.patch`.
 - **Model:** Claude Opus 5.5 (`--model`), effort `medium` (`--effort`), max 12 turns per location, prompt caching for the system prompt and tools, and server-side fallback if a request is declined (`--no-fallbacks` to turn it off).
+- **Budget:** `python -m pipeline ... --max-cost 2` stops calling Claude once the run has spent $2 (default $5, `0` = no limit). One budget is shared by the Orchestrator, Fixers, Reviewer and retries (`fixer/budget.py`). Locations left when it runs out are marked failed ("budget reached"); the fixes made before still go to the PR.
 - **Credentials:** `ant auth login`, or `ANTHROPIC_API_KEY=...` in `.env`.
 
 ## Verifier

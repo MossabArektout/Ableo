@@ -13,6 +13,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from .budget import BUDGET
 from .prompts import EDITOR_TOOL, SYSTEM_PROMPT, TOOLS, build_task
 from .workspace import ToolError, Workspace
 
@@ -173,7 +174,10 @@ class Fixer:
         if self.fallbacks:
             # If the model declines a request, the API retries it on a fallback model.
             kwargs.update(betas=[FALLBACK_BETA], fallbacks="default")
-        return self.client.beta.messages.create(**kwargs)
+        BUDGET.check()  # stop before spending more than the run's limit
+        response = self.client.beta.messages.create(**kwargs)
+        BUDGET.charge(self.model, response.usage)
+        return response
 
     def fix(self, task: Task, feedback: str | None = None) -> FixResult:
         """Fix one location. `feedback` = why the last fix failed verification (for a retry)."""

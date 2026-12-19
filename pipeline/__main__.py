@@ -4,6 +4,7 @@
     python -m pipeline you/your-app --family name --limit 5      # try it small
     python -m pipeline you/your-app --dry-run                   # everything except the PR
     python -m pipeline you/your-app --env-file work/app.env     # build settings (public keys...)
+    python -m pipeline you/your-app --max-cost 2                # spend at most $2 on Claude (0 = no limit)
 
 Steps: clone -> install -> build + serve -> scan -> locate -> plan + fix in parallel (Claude)
        -> review (Claude) -> verify -> PR.
@@ -41,11 +42,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-review", action="store_true", help="skip the Reviewer agent")
     p.add_argument("--dry-run", action="store_true", help="do everything except push and open the PR")
     p.add_argument("--draft", action="store_true", help="open the PR as a draft")
+    p.add_argument("--max-cost", type=float, default=5.0,
+                   help="most USD to spend on Claude in this run, 0 = no limit (default: 5)")
     args = p.parse_args(argv)
 
     from dotenv import dotenv_values, load_dotenv
     load_dotenv(ROOT / ".env")
     from reporter.github import GitHubRepo, ReportError, parse_repo
+
+    from fixer.budget import BUDGET, set_limit
+    set_limit(args.max_cost or None)
+    print(f"Claude budget: {'$%.2f' % args.max_cost if args.max_cost else 'no limit'}")
 
     t0 = time.monotonic()
     try:
@@ -113,7 +120,11 @@ def main(argv: list[str] | None = None) -> int:
     except (ReportError, StepFailed, RuntimeError) as exc:
         print(f"\nStopped: {exc}", file=sys.stderr)
         return 2
-    print(f"\nDone in {time.monotonic() - t0:.0f}s." + (f"  PR: {pr}" if pr else ""))
+    print(f"\nDone in {time.monotonic() - t0:.0f}s.  Claude cost ${BUDGET.spent_usd:.4f}."
+          + (f"  PR: {pr}" if pr else ""))
+    if BUDGET.reached:
+        print(f"Budget of ${BUDGET.limit_usd:.2f} reached: some locations were not fixed. "
+              "Run again with a higher --max-cost to fix the rest.")
     return 0
 
 
