@@ -25,8 +25,8 @@ from urllib.parse import urlsplit
 from .css import Rule, axe_colors, find_color_decl, parse_css
 from .htmlinfo import HtmlElement, parse_element
 from .jsx import SourceElement, extract_elements, normalize_text
-from .repo import (MARKUP_EXT, STYLE_EXT, ImportResolver, find_app_roots, list_files,
-                   read_text, route_files)
+from .frameworks import extra_deps, find_apps, page_files, stop_files
+from .repo import MARKUP_EXT, STYLE_EXT, ImportResolver, list_files, read_text
 
 COLOR_RULES = {"color-contrast", "color-contrast-enhanced", "link-in-text-block"}
 VIEWPORT_RULES = {"meta-viewport", "meta-viewport-large"}
@@ -48,7 +48,7 @@ ALIASES = {"img": {"Image", "NextImage", "Img"}, "a": {"Link", "NextLink", "NavL
 _CSS_MODULE = re.compile(r"^([A-Za-z0-9]+)_([\w-]+?)__[\w-]{5}$")
 _CLASS_TOKEN = re.compile(r"[^\s\"'`{}(),]+")
 _MODULE_REF = re.compile(r"\b\w+\.([A-Za-z_][\w]*)|\b\w+\[\s*['\"]([\w-]+)['\"]\s*\]")
-_CODE_EXT = (".tsx", ".jsx", ".ts", ".js", ".mjs", ".cjs", ".mdx")
+_CODE_EXT = (".tsx", ".jsx", ".ts", ".js", ".mjs", ".cjs", ".mdx", ".vue", ".html", ".htm")
 # One per page: the tag alone identifies them.
 UNIQUE_TAGS = {"html", "head", "body"}
 
@@ -123,7 +123,8 @@ class RepoIndex:
                         self.by_token[f"a:{n}={_norm_value(v)}"].append(cand)
 
         self.resolver = ImportResolver(self.root)
-        self.app_roots = find_app_roots(self.root)
+        self.apps = find_apps(self.root)  # Next, Nuxt, React/Vue single-page apps, plain HTML
+        self.app_roots = [a.root for a in self.apps if a.kind == "next"]
         self._reach: dict[str, set[str] | None] = {}
         self.build_seconds = time.monotonic() - t0
 
@@ -133,12 +134,13 @@ class RepoIndex:
         return self._texts[rel]
 
     def route_entries(self, page_url: str) -> list[str]:
+        """Files that render this page: the page itself first, then layouts / app shell."""
         path = urlsplit(page_url).path or "/"
         out = []
-        for app_root in self.app_roots:
-            for f in route_files(app_root, path):
+        for app in self.apps:
+            for f in page_files(app, path, self.resolver):
                 out.append(self._rel(f))
-        return [o for o in out if o]
+        return list(dict.fromkeys(o for o in out if o))
 
     def reachable(self, page_url: str) -> set[str] | None:
         """Repo files that the page imports (directly or not). None = unknown."""
@@ -151,16 +153,30 @@ class RepoIndex:
             return None
         seen: set[Path] = set()
         todo = [e.resolve() for e in entries]
+        # Single-page apps: the shell imports every page; don't walk into the OTHER pages.
+        stops = {f for app in self.apps for f in stop_files(app, self.resolver)} - set(todo)
         while todo and len(seen) < 20000:
             f = todo.pop()
-            if f in seen:
+            if f in seen or f in stops:
                 continue
             seen.add(f)
             if f.suffix in _CODE_EXT:
                 todo += [t for t in self.resolver.imports_of(f) if t not in seen]
+                app = self._app_of(f)
+                if app is not None:
+                    todo += [t for t in extra_deps(app, f, read_text(f) or "") if t not in seen]
         result = {r for r in (self._rel(f) for f in seen) if r}
         self._reach[path] = result
         return result
+
+    def _app_of(self, f: Path):
+        """The innermost app that contains this file."""
+        best = None
+        for app in self.apps:
+            if app.root == f or app.root in f.parents:
+                if best is None or len(app.root.parts) > len(best.root.parts):
+                    best = app
+        return best
 
     def _rel(self, p: Path) -> str | None:
         try:
@@ -448,8 +464,10 @@ def _find_usage(best: Candidate, target: HtmlElement, idx: RepoIndex,
     if el.is_component:
         return None
     class_kind, class_expr = best.attrs.get("class", ("", ""))
-    passes_class = class_kind == "expr" and re.search(r"\bclassName\b|\bprops\b", class_expr)
-    passes_children = el.spread or "children" in el.children_text
+    vue = el.file.endswith(".vue")
+    # Vue: a parent's class lands on the component's root element by itself; <slot> = children.
+    passes_class = vue or (class_kind == "expr" and re.search(r"\bclassName\b|\bprops\b", class_expr))
+    passes_children = el.spread or "children" in el.children_text or (vue and "<slot" in el.children_text)
     if not (passes_class or passes_children):
         return None
     missing_classes = [t for t in target.classes if t not in best.class_words] if passes_class else []
@@ -461,6 +479,8 @@ def _find_usage(best: Candidate, target: HtmlElement, idx: RepoIndex,
     # Which component names does the definition's file export?
     src = idx.text_of(el.file) or ""
     names = set(re.findall(r"(?:function|const|class)\s+([A-Z]\w*)", src))
+    if el.file.endswith(".vue"):  # a Vue component is named after its file
+        names.add(Path(el.file).stem)
     if not names:
         return None
     found: list[tuple[float, list[str], Candidate]] = []
@@ -522,6 +542,8 @@ def _locate_viewport(target: HtmlElement, idx: RepoIndex, reach: set[str] | None
 
 def _locate_title(idx: RepoIndex, page_url: str) -> dict | None:
     pats = [re.compile(r"export\s+(const\s+metadata|async\s+function\s+generateMetadata|function\s+generateMetadata)"),
+            re.compile(r"\b(useHead|useSeoMeta)\s*\("),  # Nuxt / Vue
+            re.compile(r"\bdocument\.title\s*="),  # single-page apps
             re.compile(r"<title\b"), re.compile(r"<Head\b"), re.compile(r"<head\b")]
     for rel in idx.route_entries(page_url):
         text = idx.text_of(rel) or ""
@@ -607,6 +629,7 @@ def locate(report: dict[str, Any], repo: Path, index: RepoIndex | None = None) -
         "elements_indexed": idx.element_count,
         "css_rules_indexed": len(idx.css_rules),
         "next_apps": [str(a) for a in idx.app_roots],
+        "apps": [{"kind": a.kind, "root": str(a.root)} for a in idx.apps],
         "index_seconds": round(idx.build_seconds, 2),
         "locate_seconds": round(time.monotonic() - t0, 2),
         "found": len(found),

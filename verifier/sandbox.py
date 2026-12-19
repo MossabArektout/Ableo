@@ -98,22 +98,45 @@ def docker_available() -> tuple[bool, str]:
     return True, r.stdout.strip()
 
 
+STATIC = "static:"  # start command that means "serve this folder's files", e.g. static:dist
+
+
 def default_commands(repo: Path) -> tuple[str | None, str | None]:
-    """Build and start commands, guessed from package.json. {port} is filled in."""
+    """Build and start commands for the kind of project. {port} is filled in.
+
+    Single-page apps (Vite, Create React App, Vue CLI) and plain HTML sites are only files after the
+    build: Ableo serves them itself (static:<folder>), so no repo code runs while the site is scanned.
+    """
+    from locator.frameworks import STATIC_DIRS, kind_of
+    kind = kind_of(repo)
     try:
         pkg = json.loads((repo / "package.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None, None
-    scripts = pkg.get("scripts", {})
-    deps = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
+        pkg = {}
+    scripts = pkg.get("scripts", {}) if isinstance(pkg, dict) else {}
     build = "npm run build" if "build" in scripts else None
-    if "next" in deps:  # the start script often hard-codes a port: call next directly
-        start = "npx --no-install next start -p {port}"
-    elif "start" in scripts:
-        start = "npm run start"  # gets the port from the PORT variable
-    else:
-        start = None
-    return build, start
+    if kind == "next":  # the start script often hard-codes a port: call next directly
+        return build, "npx --no-install next start -p {port}"
+    if kind == "nuxt":  # Nuxt's server reads PORT
+        return build or "npx --no-install nuxt build", "node .output/server/index.mjs"
+    if kind in ("vite-react", "vite-vue"):
+        return build or "npx --no-install vite build", STATIC + _vite_out_dir(repo)
+    if kind == "cra":
+        return build, STATIC + "build"
+    if kind == "vue-cli":
+        return build, STATIC + "dist"
+    if kind == "html" and not build:
+        folder = next(d for d in STATIC_DIRS if (repo / d / "index.html").is_file())
+        return None, STATIC + (folder or ".")
+    return build, ("npm run start" if "start" in scripts else None)  # gets the port from PORT
+
+
+def _vite_out_dir(repo: Path) -> str:
+    for cfg in repo.glob("vite.config.*"):
+        m = re.search(r"""outDir\s*:\s*['"]([^'"]+)['"]""", cfg.read_text(encoding="utf-8", errors="replace"))
+        if m:
+            return m.group(1).strip("./") or "dist"
+    return "dist"
 
 
 class Sandbox:
@@ -217,6 +240,8 @@ class Sandbox:
 
     def install(self) -> tuple[bool, str]:
         """Install packages (skipped when they are already there)."""
+        if not (self.dir / "package.json").is_file():
+            return True, "no package.json: nothing to install"
         cmd = install_command(self.dir)
         if not self.docker:
             if (self.dir / "node_modules").is_dir():
@@ -257,6 +282,10 @@ class Sandbox:
         """Start the built site on a free port; yields its base URL."""
         if not self.start_cmd:
             raise SandboxError("no start command (use --start)")
+        if self.start_cmd.startswith(STATIC):
+            with serve_static(self.dir / self.start_cmd[len(STATIC):]) as url:
+                yield url
+            return
         port = free_port()
         log = open(self.dir / ".ableo-server.log", "w", encoding="utf-8", errors="replace")
         name = None
@@ -282,6 +311,44 @@ class Sandbox:
                 _docker_rm(name)
             kill_tree(proc)
             log.close()
+
+
+@contextmanager
+def serve_static(folder: Path) -> Iterator[str]:
+    """Serve built files from this computer (127.0.0.1 only). Runs none of the repo's code.
+
+    /about -> about.html or about/index.html; a single-page app's routes (no file) -> index.html.
+    """
+    import functools
+    import threading
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+    from urllib.parse import unquote, urlsplit
+
+    if not (folder / "index.html").is_file():
+        raise SandboxError(f"nothing to serve: {folder.name}/index.html is missing (did the build run?)")
+
+    class Handler(SimpleHTTPRequestHandler):
+        def log_message(self, *args) -> None:
+            pass
+
+        def send_head(self):
+            path = unquote(urlsplit(self.path).path)
+            local = Path(self.translate_path(path))
+            if not local.exists():
+                if Path(str(local).rstrip("/\\") + ".html").is_file():
+                    self.path = path.rstrip("/") + ".html"
+                elif "." not in path.rsplit("/", 1)[-1]:
+                    self.path = "/index.html"  # single-page app: the router shows the page
+            return super().send_head()
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Handler, directory=str(folder)))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"  # the address it listens on
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def _docker_rm(name: str) -> None:

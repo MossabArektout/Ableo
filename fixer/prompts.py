@@ -56,7 +56,7 @@ TOOLS: list[dict[str, Any]] = [
 ]
 
 SYSTEM_PROMPT = """You are Ableo's fixer. You fix web accessibility issues found by axe-core in a \
-web project's source code (usually Next.js / React with TypeScript). Each task is one place in the \
+web project's source code (Next.js, React, Nuxt, Vue or plain HTML). Each task is one place in the \
 code, with one or more issues that the scanner found and the locator traced back to that line.
 
 How to work:
@@ -89,6 +89,10 @@ the information only exists there (e.g. which icon a shared Button shows).
 - For color problems, change the color the locator points at to the closest color that passes \
 (4.5:1 for normal text, 3:1 for large text), keeping the hue. If the color is a shared variable, \
 only change it if every use of it is text on a similar background; otherwise change this rule.
+- Write in the file's own syntax. JSX: className, htmlFor, alt={expr}. Vue templates (.vue): class, \
+for, :alt="expr" for dynamic values, $t() / t() if the project translates. Plain HTML: fixed attribute values.
+- The page title lives in: Next.js metadata, Nuxt useHead() / useSeoMeta(), a single-page app's \
+index.html <title> (or document.title in the page), or the HTML file's own <title>.
 - Call flag_issue only when the code in this repo truly cannot fix the issue. Hard, risky or \
 visual fixes are still fixes.
 """

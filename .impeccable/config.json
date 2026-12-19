@@ -11,6 +11,15 @@
         ],
         "createdAt": "2026-12-18T16:46:23.385Z",
         "reason": "Claude decided: test fixture page in an intentionally broken a11y test site; coffee-shop brand color, not a real design"
+      },
+      {
+        "rule": "low-contrast",
+        "value": "*",
+        "files": [
+          "tests/fixtures/frameworks/html_site/about.html"
+        ],
+        "createdAt": "2026-12-19T19:12:37.042Z",
+        "reason": "Claude: intentional accessibility bug in a test fixture; tests/test_frameworks.py checks the locator finds this color-contrast issue"
       }
     ]
   }

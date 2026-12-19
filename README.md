@@ -7,7 +7,7 @@ An AI agent that finds and fixes accessibility issues in websites, then opens a 
 - **Verify:** scan again, run tests, compare screenshots (max 2 retries).
 - **Report:** open a GitHub PR with a log of each verified fix.
 
-**For:** small EU web agencies on Next.js (European Accessibility Act).
+**For:** small EU web agencies (European Accessibility Act). Works on Next.js, Nuxt, React and Vue (Vite, Create React App, Vue CLI) and plain HTML sites.
 **Goal:** small version on CV by ~10 Jan 2027, launch 3 Feb 2027.
 
 ## Scanner
@@ -81,7 +81,7 @@ python -m locator results/scan.json --repo test-site        # saves results/loca
 ```
 
 - **Fingerprint matching:** reads axe's HTML (tag, classes, attributes, text) and scores every JSX/HTML element in the repo. Rare clues count more than common ones (a class used once beats `flex` used 900 times).
-- **Uses the page:** maps the URL to its Next.js route (app/ and pages/ routers, route groups, dynamic segments), follows imports (incl. `@/` aliases from tsconfig) and looks in the files that page renders first.
+- **Uses the page:** maps the URL to the files that render it, follows imports (incl. `@/` aliases) and looks in those files first. See [Frameworks](#frameworks).
 - **Real-app patterns:** shared components (points at the usage, e.g. `<Button className="close-btn">`, and keeps the definition), `next/image` and `next/link`, CSS modules, Tailwind, the viewport setting, page metadata.
 - **Color bugs:** also finds the CSS line that sets the failing color (CSS, SCSS nesting, CSS variables), or the utility class on the element.
 - **Honest:** every match has a confidence (high, medium, low, none) and its reasons. If nothing specific matches (third-party widget, CMS content), it says "not found" instead of guessing.
@@ -190,3 +190,21 @@ A stranger's repo runs its own code during `install` and `build`. Ableo keeps th
 - **Local (`--sandbox local`):** for repos you trust, e.g. the test site. Still no secrets.
 
 Needs Docker Desktop running. Real container test: `$env:ABLEO_DOCKER_TEST=1; python -m unittest tests.test_sandbox`.
+
+## Frameworks
+
+`locator/frameworks.py` detects the kind of project from `package.json` and maps a page URL to its files:
+
+| Kind | Page URL -> file | Build and serve |
+|---|---|---|
+| Next.js | `app/` and `pages/` routers (route groups, `[id]`, catch-all) | `next build` + `next start` |
+| Nuxt | `pages/*.vue` + `app.vue` + `layouts/default.vue`; auto-imported `components/` | `nuxt build` + `node .output/server/index.mjs` |
+| React (Vite, CRA) | React Router table: `<Route path element={<X/>}>` or `{ path, element / Component / lazy }` | build, then Ableo serves `dist/` (`build/` for CRA) |
+| Vue (Vite, Vue CLI) | Vue Router table: `{ path, component: X }` or `() => import("./X.vue")` | build, then Ableo serves `dist/` |
+| Plain HTML | `/about` -> `about.html` or `about/index.html` (root, `public/`, `src/`, `docs/`...) | no build; Ableo serves the files |
+
+- **Single-page apps:** the app shell (`index.html`, `main.*`, `App`) renders every page, but each page only "imports" its own route component, so the same markup on two pages maps to the right file.
+- **Static serving:** built single-page apps and HTML sites are only files, so Ableo serves them itself on 127.0.0.1 (pretty URLs, single-page fallback to `index.html`): no repo code runs while scanning.
+- **Vue templates:** `:alt="x"` / `v-bind:` are dynamic values, `@click` / `v-if` / slots are ignored, `<base-button>` = `BaseButton`, and a parent's `class` lands on a component's root (the fix goes to the usage, like React's `className`).
+- **Fixer:** the prompt tells Claude to write in the file's own syntax (JSX, Vue template, HTML) and where each framework keeps the page title.
+- Tests: `tests/test_frameworks.py` with a small project per kind in `tests/fixtures/frameworks/`. Real builds: `$env:ABLEO_DOCKER_TEST=1; python -m unittest tests.test_frameworks`.

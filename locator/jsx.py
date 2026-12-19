@@ -1,8 +1,11 @@
-"""Find every element (<tag ...>) in a JSX/TSX/HTML source file.
+"""Find every element (<tag ...>) in a JSX/TSX/HTML/Vue source file.
 
 Not a full parser: it finds opening tags and reads their attributes, which is
 all the locator needs. It handles {expressions}, strings, template literals
 and comments inside attributes, e.g. onClick={() => a > b} does not end the tag.
+
+Vue templates: :alt="x" / v-bind:alt="x" are dynamic (like JSX alt={x}), @click and
+v-if / v-for are not HTML attributes, and <base-button> is the component BaseButton.
 """
 
 from __future__ import annotations
@@ -18,7 +21,8 @@ from dataclasses import dataclass
 Attr = tuple[str, str]
 
 _TAG_START = re.compile(r"<([A-Za-z][\w.:-]*)")
-_ATTR_NAME = re.compile(r"[A-Za-z_:@][\w:.\-@]*")
+_ATTR_NAME = re.compile(r"[A-Za-z_:@#][\w:.\-@#]*")
+_TEMPLATE_EXT = (".vue", ".html", ".htm")  # files that may use Vue/Alpine attribute syntax
 _UNQUOTED = re.compile(r"[^\s>]+")
 _NUMBER = re.compile(r"-?\d+(\.\d+)?")
 _MAX_TAG_CHARS = 8000
@@ -56,6 +60,10 @@ def extract_elements(text: str, file: str) -> list[SourceElement]:
         if parsed is None:
             continue
         attrs, spread, end, self_closing = parsed
+        if file.endswith(_TEMPLATE_EXT):
+            attrs, spread = _template_attrs(attrs, spread)
+            if file.endswith(".vue") and "-" in tag and tag.islower():
+                tag = "".join(w.capitalize() for w in tag.split("-"))  # <base-button> -> BaseButton
         line = bisect.bisect_right(line_starts, start)
         col = start - line_starts[line - 1] + 1
         out.append(SourceElement(
@@ -126,6 +134,33 @@ def _parse_open_tag(text: str, i: int):
         else:
             attrs[name] = ("bool", "")
     return None
+
+
+def _template_attrs(attrs: dict[str, Attr], spread: bool) -> tuple[dict[str, Attr], bool]:
+    """Vue/Alpine attribute syntax -> the same shape as JSX attributes."""
+    out: dict[str, Attr] = {}
+    dynamic: dict[str, str] = {}
+    for name, (kind, value) in attrs.items():
+        if name.startswith((":", "v-bind:", "x-bind:")):
+            prop = name.split(":", 1)[1]
+            if not prop:  # v-bind="obj": passes unknown attributes, like {...props}
+                spread = True
+            else:
+                dynamic[prop] = value
+        elif name == "v-bind":
+            spread = True
+        elif name.startswith(("@", "v-on:", "x-on:")):
+            out["on" + name.split(":", 1)[-1].lstrip("@")] = ("expr", value)  # handlers are skipped like onClick
+        elif name.startswith(("v-", "#", "x-")):
+            continue  # v-if, v-for, v-model, slots...: not HTML attributes
+        else:
+            out[name] = (kind, value)
+    for prop, expr in dynamic.items():
+        if prop == "class" and out.get("class", ("", ""))[0] == "static":
+            out["class"] = ("expr", f"{out['class'][1]} {expr}")  # class="a" :class="{b: x}"
+        else:
+            out[prop] = ("expr", expr)
+    return out, spread
 
 
 def match_brace(text: str, i: int) -> int:

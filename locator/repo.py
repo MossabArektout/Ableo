@@ -1,5 +1,5 @@
 """The repo: which files to search, how they import each other, and which
-files render a given page (Next.js app/ and pages/ routers)."""
+files render a given page (Next.js app/ and pages/ routers; other frameworks in frameworks.py)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from pathlib import Path
 MARKUP_EXT = {".tsx", ".jsx", ".ts", ".js", ".mjs", ".cjs", ".mdx", ".html", ".htm",
               ".vue", ".svelte", ".astro"}
 STYLE_EXT = {".css", ".scss", ".less"}
-CODE_EXT = [".tsx", ".ts", ".jsx", ".js", ".mjs", ".cjs", ".mdx"]
+CODE_EXT = [".tsx", ".ts", ".jsx", ".js", ".mjs", ".cjs", ".mdx", ".vue"]
 
 SKIP_DIRS = {"node_modules", ".next", ".git", "dist", "build", "out", "coverage",
              ".turbo", ".vercel", ".cache", ".output", ".nuxt", ".svelte-kit",
@@ -137,6 +137,13 @@ class ImportResolver:
             hit = _try_paths(base_url / spec)
             if hit and self.root in hit.parents:
                 return hit
+        # "@/x" with no tsconfig path: Vite and Vue projects alias "@" to src/
+        if spec.startswith("@/"):
+            for folder in [from_file.parent, *from_file.parent.parents]:
+                if (folder / "package.json").is_file():
+                    return _try_paths(folder / "src" / spec[2:])
+                if folder == self.root:
+                    break
         return None
 
     def _config_for(self, folder: Path):
@@ -207,28 +214,6 @@ def _read_jsonc(path: Path) -> dict | None:
 # ---------------------------------------------------------------- Next.js routes
 
 
-def find_app_roots(root: Path) -> list[Path]:
-    """Folders that hold a Next.js app (next.config.* or a "next" dependency).
-    Monorepos can have several (apps/web, apps/docs...)."""
-    roots = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
-        here = Path(dirpath)
-        is_app = any(f.startswith("next.config.") for f in filenames)
-        if not is_app and "package.json" in filenames:
-            try:
-                pkg = json.loads((here / "package.json").read_text(encoding="utf-8"))
-                deps = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
-                is_app = "next" in deps
-            except (OSError, json.JSONDecodeError, AttributeError):
-                pass
-        if is_app:
-            roots.append(here.resolve())
-        if here != root and len(here.relative_to(root).parts) >= 4:
-            dirnames[:] = []
-    return roots
-
-
 def route_files(app_root: Path, url_path: str) -> list[Path]:
     """Files that render `url_path`: the page plus every layout above it."""
     segments = [s for s in url_path.split("/") if s]
@@ -254,8 +239,11 @@ def _special(folder: Path, name: str) -> Path | None:
     return _first_with_ext(folder / name)
 
 
-def _first_with_ext(base: Path) -> Path | None:
-    for ext in (".tsx", ".jsx", ".ts", ".js", ".mdx"):
+PAGE_EXT = (".tsx", ".jsx", ".ts", ".js", ".mdx")
+
+
+def _first_with_ext(base: Path, exts: tuple[str, ...] = PAGE_EXT) -> Path | None:
+    for ext in exts:
         p = base.with_name(base.name + ext)
         if p.is_file():
             return p
@@ -305,17 +293,18 @@ def _match_app(folder: Path, segs: list[str], layouts: list[Path]) -> list[Path]
     return None
 
 
-def _match_pages(folder: Path, segs: list[str]) -> Path | None:
+def _match_pages(folder: Path, segs: list[str], exts: tuple[str, ...] = PAGE_EXT) -> Path | None:
+    """File-based routes: pages/about.tsx, pages/blog/[slug].tsx (Next pages/ router, Nuxt pages/)."""
     if not segs:
-        return _first_with_ext(folder / "index")
+        return _first_with_ext(folder / "index", exts)
     head, rest = segs[0], segs[1:]
     if not rest:
-        f = _first_with_ext(folder / head)
+        f = _first_with_ext(folder / head, exts)
         if f:
             return f
     sub = folder / head
     if sub.is_dir():
-        hit = _match_pages(sub, rest)
+        hit = _match_pages(sub, rest, exts)
         if hit:
             return hit
     try:
@@ -323,19 +312,21 @@ def _match_pages(folder: Path, segs: list[str]) -> Path | None:
     except OSError:
         return None
     for e in entries:
+        if e.is_file() and e.suffix not in exts:
+            continue
         name = e.stem if e.is_file() else e.name
         if not name.startswith("["):
             continue
         if name.startswith("[..."):
             if e.is_file():
                 return e
-            hit = _first_with_ext(e / "index")
+            hit = _first_with_ext(e / "index", exts)
             if hit:
                 return hit
         elif e.is_file() and not rest:
             return e
         elif e.is_dir():
-            hit = _match_pages(e, rest)
+            hit = _match_pages(e, rest, exts)
             if hit:
                 return hit
     return None
