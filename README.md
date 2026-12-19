@@ -208,3 +208,28 @@ Needs Docker Desktop running. Real container test: `$env:ABLEO_DOCKER_TEST=1; py
 - **Vue templates:** `:alt="x"` / `v-bind:` are dynamic values, `@click` / `v-if` / slots are ignored, `<base-button>` = `BaseButton`, and a parent's `class` lands on a component's root (the fix goes to the usage, like React's `className`).
 - **Fixer:** the prompt tells Claude to write in the file's own syntax (JSX, Vue template, HTML) and where each framework keeps the page title.
 - Tests: `tests/test_frameworks.py` with a small project per kind in `tests/fixtures/frameworks/`. Real builds: `$env:ABLEO_DOCKER_TEST=1; python -m unittest tests.test_frameworks`.
+
+## Settings (.ableo.yml)
+
+A customer can put an `.ableo.yml` at the root of their repo (`fixer/config.py`):
+
+```yaml
+rules:
+  ignore: [color-contrast]        # never fix these (axe rule ids or families: name, forms, page, aria, structure, visual, media)
+  only: [name, forms]             # optional: fix only these
+paths:
+  ignore: ["legacy/**", "*.min.js"]   # never point at or edit these files
+pages:
+  include: ["/", "/pricing"]      # start the scan here and stay under these paths
+  exclude: ["/admin"]
+  max: 30
+max_cost: 3                       # USD of Claude per run
+build:
+  command: npm run build:web      # for unusual projects; still runs in the sandbox
+  start: static:apps/web/dist     # a command, or static:<folder> to serve built files
+```
+
+- **Applied once, in the locator:** skipped issues move to `ignored` in `located.json` with the reason, so the fixer, reviewer and verifier never see them. The PR shows how many were skipped.
+- **Ignored paths are read-only for Claude:** it can view them for context but every edit is refused.
+- **It can only narrow:** the file comes from a repo we don't control, so `max_cost` and `pages.max` can lower our limits but never raise them, the sandbox mode is not a setting, and `static:` folders must be inside the repo.
+- **Mistakes are errors:** an unknown setting or rule name stops the run with a clear message, instead of being silently ignored. Read with `yaml.safe_load` (data only, never code).

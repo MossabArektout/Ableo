@@ -37,6 +37,8 @@ class Workspace:
         self._file_set = set(self.files)
         self.changes: dict[str, str] = {}  # rel path -> new content (the overlay)
         self.new_files: set[str] = set()  # files Claude created (not on disk)
+        from .config import load_config
+        self.config = load_config(self.root)  # paths.ignore: Claude may read them, never change them
 
     # ------------------------------------------------------------ helpers
 
@@ -70,6 +72,14 @@ class Workspace:
             close = difflib.get_close_matches(rel, self.files, n=3)
             hint = f" Did you mean: {', '.join(close)}?" if close else ""
             raise ToolError(f"{rel} is not a source file in this repo.{hint}")
+        return rel
+
+    def editable(self, path: str, must_exist: bool = True) -> str:
+        """resolve() + the repo's .ableo.yml: ignored paths are read-only."""
+        rel = self.resolve(path, must_exist)
+        if self.config.path_ignored(rel):
+            raise ToolError(f"{rel} is ignored in {self.config.file}: Ableo must not change it. "
+                            "Fix the issue where the code is used instead, or flag it.")
         return rel
 
     def original(self, rel: str) -> str:
@@ -134,7 +144,7 @@ class Workspace:
 
     def str_replace(self, path: str, old_str: str, new_str: str) -> str:
         """Replace old_str (must appear exactly once) with new_str, in the overlay."""
-        rel = self.resolve(path)
+        rel = self.editable(path)
         content = self.current(rel)
         eol = "\r\n" if "\r\n" in content else "\n"
         old = old_str.replace("\r\n", "\n").replace("\n", eol)
@@ -155,7 +165,7 @@ class Workspace:
         return "Edited the working copy:\n" + unified_diff(rel, before, self.changes[rel])
 
     def insert(self, path: str, insert_line: int, text: str) -> str:
-        rel = self.resolve(path)
+        rel = self.editable(path)
         content = self.current(rel)
         eol = "\r\n" if "\r\n" in content else "\n"
         lines = content.split(eol)
@@ -167,7 +177,7 @@ class Workspace:
         return "Edited the working copy:\n" + unified_diff(rel, before, self.changes[rel])
 
     def create(self, path: str, file_text: str) -> str:
-        rel = self.resolve(path, must_exist=False)
+        rel = self.editable(path, must_exist=False)
         before = self.current(rel) if (rel in self._file_set or rel in self.new_files) else ""
         if rel not in self._file_set:
             self.new_files.add(rel)

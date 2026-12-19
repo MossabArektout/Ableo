@@ -57,6 +57,7 @@ def main(argv: list[str] | None = None) -> int:
     set_limit(args.max_cost or None)
     print(f"Claude budget: {'$%.2f' % args.max_cost if args.max_cost else 'no limit'}")
 
+    from fixer.config import ConfigError, load_config
     from verifier.sandbox import DockerOptions, Sandbox, default_commands, docker_available
     docker = None
     if args.sandbox == "docker":
@@ -82,7 +83,14 @@ def main(argv: list[str] | None = None) -> int:
 
         step("1/8 Clone")
         clone = prepare_clone(owner, name, args.work, gh)
+        config = load_config(clone)  # the repo's .ableo.yml: it can only narrow what we do
         build, start = default_commands(clone)
+        build, start = config.build_command or build, config.start_command or start
+        max_cost = config.limit(args.max_cost or None, config.max_cost)
+        max_pages = int(config.limit(args.max_pages, config.max_pages))
+        set_limit(max_cost)
+        if config.file:
+            print(f"Settings from {config.file}: " + _describe(config, max_cost, max_pages))
         site = Sandbox.in_place(clone, build, start, env=env, docker=docker)
 
         step("2/8 Install packages")
@@ -96,7 +104,10 @@ def main(argv: list[str] | None = None) -> int:
         if not ok:
             raise ReportError("the project does not build:\n" + log)
         with site.serve() as url:
-            run("scanner", [url, "--crawl", "--max-pages", str(args.max_pages),
+            starts = [url + p for p in config.pages] or [url]
+            limits = [a for p in config.pages if p != "/" for a in ("--include-path", p)]
+            limits += [a for p in config.exclude_pages for a in ("--exclude-path", p)]
+            run("scanner", [*starts, "--crawl", "--max-pages", str(max_pages), *limits,
                             "--out", str(results / "scan.json")])
         _rewrite_urls(results / "scan.json", url)
 
@@ -136,7 +147,7 @@ def main(argv: list[str] | None = None) -> int:
         step("8/8 Pull request")
         from reporter.__main__ import report
         pr = report(results, clone, f"{owner}/{name}", dry_run=args.dry_run, draft=args.draft)
-    except (ReportError, StepFailed, RuntimeError) as exc:
+    except (ReportError, StepFailed, RuntimeError, ConfigError) as exc:
         print(f"\nStopped: {exc}", file=sys.stderr)
         return 2
     print(f"\nDone in {time.monotonic() - t0:.0f}s.  Claude cost ${BUDGET.spent_usd:.4f}."
@@ -145,6 +156,22 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Budget of ${BUDGET.limit_usd:.2f} reached: some locations were not fixed. "
               "Run again with a higher --max-cost to fix the rest.")
     return 0
+
+
+def _describe(config, max_cost: float | None, max_pages: int) -> str:
+    parts = []
+    if config.ignore_rules:
+        parts.append(f"ignore {len(config.ignore_rules)} rule(s)")
+    if config.only_rules is not None:
+        parts.append(f"only {len(config.only_rules)} rule(s)")
+    if config.ignore_paths:
+        parts.append("ignore paths " + ", ".join(config.ignore_paths))
+    if config.pages or config.exclude_pages:
+        parts.append(f"pages {config.pages or ['/']}" + (f" minus {config.exclude_pages}" if config.exclude_pages else ""))
+    parts.append(f"max {max_pages} pages, budget " + (f"${max_cost:.2f}" if max_cost else "no limit"))
+    if config.build_command or config.start_command:
+        parts.append(f"build {config.build_command or '(default)'}, start {config.start_command or '(default)'}")
+    return "; ".join(parts)
 
 
 class StepFailed(Exception):

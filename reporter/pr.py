@@ -44,8 +44,12 @@ def pr_body(verify_report: dict, located: dict, scan: dict, fixer: dict) -> str:
         f"| Please check visually | {len(visual)} |",
         f"| Needs a human | {len(human)} |",
         f"| Fix failed verification (not in this PR) | {len(failed) + len(not_fixed)} |",
-        "",
     ]
+    ignored = located.get("ignored", [])
+    if ignored:
+        src = located.get("locator", {}).get("config") or ".ableo.yml"
+        out.append(f"| Skipped because of `{src}` | {len(ignored)} |")
+    out.append("")
 
     if verified:
         out += ["### Fixes", ""]

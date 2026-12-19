@@ -583,8 +583,16 @@ def _attach_css(result: dict, issue: dict, target: HtmlElement, idx: RepoIndex,
 # ---------------------------------------------------------------- public API
 
 
-def locate(report: dict[str, Any], repo: Path, index: RepoIndex | None = None) -> dict[str, Any]:
-    """Return a copy of the scan report where every issue has a "source" field."""
+def locate(report: dict[str, Any], repo: Path, index: RepoIndex | None = None,
+           config: Any = None) -> dict[str, Any]:
+    """Return a copy of the scan report where every issue has a "source" field.
+
+    Issues the repo's .ableo.yml excludes (rules or paths) move to "ignored", with the reason,
+    so no later step tries to fix them. `config` = a fixer.config.Config (default: read the repo's).
+    """
+    if config is None:
+        from fixer.config import load_config  # here: fixer imports the locator too
+        config = load_config(repo)
     t0 = time.monotonic()
     idx = index or RepoIndex(repo)
     out = deepcopy(report)
@@ -621,6 +629,20 @@ def locate(report: dict[str, Any], repo: Path, index: RepoIndex | None = None) -
         cache[key] = result
         issue["source"] = deepcopy(result)
 
+    kept, ignored = [], []
+    for issue in out.get("issues", []):
+        src = issue["source"]
+        files = [src.get("file")] + [(src.get("css") or {}).get("file")]
+        reasons = [r for r in (config.skip_reason(issue["rule"], f) for f in files if f) if r]
+        reason = config.skip_reason(issue["rule"], None) or (reasons[0] if reasons else None)
+        if reason:
+            issue["ignored"] = reason
+            ignored.append(issue)
+        else:
+            kept.append(issue)
+    out["issues"] = kept
+    out["ignored"] = ignored
+
     out["locations"] = _group_locations(out.get("issues", []))
     found = [i for i in out.get("issues", []) if i["source"]["status"] == "found"]
     out["locator"] = {
@@ -632,6 +654,8 @@ def locate(report: dict[str, Any], repo: Path, index: RepoIndex | None = None) -
         "apps": [{"kind": a.kind, "root": str(a.root)} for a in idx.apps],
         "index_seconds": round(idx.build_seconds, 2),
         "locate_seconds": round(time.monotonic() - t0, 2),
+        "config": config.file,
+        "ignored": len(ignored),
         "found": len(found),
         "not_found": len(out.get("issues", [])) - len(found),
         "by_confidence": dict(Counter(i["source"]["confidence"] for i in out.get("issues", []))),

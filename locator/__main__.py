@@ -36,7 +36,13 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     report = json.loads(args.scan.read_text(encoding="utf-8"))
-    located = locate(report, args.repo)
+    from fixer.config import ConfigError, load_config
+    try:
+        config = load_config(args.repo)
+    except ConfigError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+    located = locate(report, args.repo, config=config)
 
     if not args.quiet:
         for issue in located["issues"]:
@@ -53,6 +59,10 @@ def main(argv: list[str] | None = None) -> int:
           f"{s['css_rules_indexed']} CSS rules in {s['index_seconds']}s")
     print(f"Located {s['found']}/{s['found'] + s['not_found']} issues "
           f"-> {len(located['locations'])} source line(s) to fix   {s['by_confidence']}")
+    if located["ignored"]:
+        print(f"Ignored {len(located['ignored'])} issue(s) because of {config.file}:")
+        for issue in located["ignored"][:10]:
+            print(f"  - {issue['rule']}: {issue['ignored']}")
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(located, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"Saved to {args.out}")

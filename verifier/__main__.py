@@ -52,8 +52,15 @@ def main(argv: list[str] | None = None) -> int:
     fixed = [r for r in fixes_report["results"] if r["status"] == "fixed" and r.get("diff")]
     others = [r for r in fixes_report["results"] if r not in fixed]
     paths = page_paths(scan_report)
+    from fixer.config import ConfigError, load_config
+    try:
+        config = load_config(repo)
+    except ConfigError as exc:
+        return _err(str(exc))
     build, start = default_commands(repo)
-    build, start = args.build or build, args.start or start
+    # command line > the repo's .ableo.yml > guessed from package.json
+    build = args.build or config.build_command or build
+    start = args.start or config.start_command or start
     print(f"{len(fixed)} fix(es) to verify on {len(paths)} page(s): {', '.join(paths)}")
     print(f"build: {build}   start: {start}")
     if not fixed:

@@ -283,7 +283,10 @@ class Sandbox:
         if not self.start_cmd:
             raise SandboxError("no start command (use --start)")
         if self.start_cmd.startswith(STATIC):
-            with serve_static(self.dir / self.start_cmd[len(STATIC):]) as url:
+            folder = (self.dir / self.start_cmd[len(STATIC):]).resolve()
+            if folder != self.dir.resolve() and self.dir.resolve() not in folder.parents:
+                raise SandboxError(f"{self.start_cmd}: the folder must be inside the project")
+            with serve_static(folder) as url:
                 yield url
             return
         port = free_port()
