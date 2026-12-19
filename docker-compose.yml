@@ -1,5 +1,5 @@
 # Local services for Ableo's backend (step 17). Start:  docker compose up -d
-# Only this computer can reach them (127.0.0.1). At launch: Supabase (Postgres) instead.
+# Only this computer can reach them (127.0.0.1). At launch: Supabase (Postgres) and a hosted Redis.
 services:
   postgres:
     image: postgres:17-alpine
@@ -13,6 +13,14 @@ services:
       - ableo-pg:/var/lib/postgresql/data   # the data survives restarts
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ableo"]
+      interval: 2s
+      retries: 15
+  redis:
+    image: redis:7-alpine
+    ports: 
+      - "127.0.0.1:6379:6379"
+    healthcheck: 
+      test: ["CMD", "redis-cli", "ping"]
       interval: 2s
       retries: 15
 

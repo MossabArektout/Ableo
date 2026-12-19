@@ -53,3 +53,28 @@ def list_runs(pool: ConnectionPool, limit: int = 50) -> list[dict]:
     with pool.connection() as conn:
         return conn.execute(f"SELECT {_COLUMNS} FROM runs ORDER BY created_at DESC LIMIT %s",
                             (limit,)).fetchall()
+
+
+# ---------------------------------------------------------------- used by the worker (17.3)
+
+
+def start_run(pool: ConnectionPool, run_id: str) -> dict | None:
+    """queued -> running. None if the run is not queued (already taken by another worker, or done).
+
+    One UPDATE with "AND status = 'queued'" is atomic: two workers can't both start the same run.
+    """
+    with pool.connection() as conn:
+        return conn.execute(
+            f"UPDATE runs SET status = 'running', started_at = now() "
+            f"WHERE id = %s AND status = 'queued' RETURNING {_COLUMNS}", (run_id,)).fetchone()
+
+
+def finish_run(pool: ConnectionPool, run_id: str, status: str, *, cost_usd: float | None = None,
+               pr_url: str | None = None, error: str | None = None) -> dict | None:
+    """running -> done / failed, with what the run produced."""
+    if status not in ("done", "failed"):
+        raise ValueError(f"a finished run is done or failed, not {status!r}")
+    with pool.connection() as conn:
+        return conn.execute(
+            f"UPDATE runs SET status = %s, finished_at = now(), cost_usd = %s, pr_url = %s, error = %s "
+            f"WHERE id = %s RETURNING {_COLUMNS}", (status, cost_usd, pr_url, error, run_id)).fetchone()
