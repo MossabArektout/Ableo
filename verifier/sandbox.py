@@ -62,6 +62,13 @@ class DockerOptions:
     pids: int = 1024
 
 
+def volume_name(repo: Path) -> str:
+    """One node_modules volume per source folder: the verifier's copies reuse the clone's packages."""
+    repo = repo.resolve()
+    return ("ableo-nm-" + re.sub(r"[^a-z0-9]+", "-", repo.name.lower())[:30] + "-"
+            + hashlib.sha1(str(repo).lower().encode()).hexdigest()[:8])  # same name on every run
+
+
 def project_env(extra: dict | None) -> dict[str, str]:
     """The --env-file settings, minus our secrets."""
     return {k: str(v) for k, v in (extra or {}).items() if k.upper() not in SECRET_ENV and v is not None}
@@ -152,9 +159,7 @@ class Sandbox:
         self.docker = docker
         self.project_env = project_env(env)  # --env-file settings, never our secrets
         self.env = safe_env(env)  # for local commands
-        # One node_modules volume per source repo: the verifier's copies reuse the clone's packages.
-        self.volume = "ableo-nm-" + re.sub(r"[^a-z0-9]+", "-", self.repo.name.lower())[:30] + "-" \
-            + hashlib.sha1(str(self.repo).lower().encode()).hexdigest()[:8]  # same name on every run
+        self.volume = volume_name(self.repo)
         self.dir = Path(tempfile.mkdtemp(prefix="ableo-verify-"))
         self._written: set[str] = set()  # files that currently differ from the repo
 
@@ -212,6 +217,8 @@ class Sandbox:
                 "-v", f"{self.dir}:/app", "-v", f"{self.volume}:/app/node_modules", "-w", "/app"]
         for p in ports:
             args += ["-p", p]
+        if os.environ.get("ABLEO_RUN_ID"):  # set by the worker: lets it stop this run's containers
+            args += ["--label", f"ableo.run={os.environ['ABLEO_RUN_ID']}"]
         # "-e NAME" without a value: docker reads the value from its own environment, so
         # settings never show up in the process list.
         for k in [*self.project_env, *FIXED_ENV]:

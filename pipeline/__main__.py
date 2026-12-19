@@ -47,8 +47,23 @@ def main(argv: list[str] | None = None) -> int:
                    help="where the repo's install/build/start run: docker (default, safe) or local (trusted repos only)")
     p.add_argument("--max-cost", type=float, default=5.0,
                    help="most USD to spend on Claude in this run, 0 = no limit (default: 5)")
+    p.add_argument("--summary", type=Path, help="write the outcome here as JSON (for the worker)")
+    p.add_argument("--cleanup", action="store_true", help="remove the run's Docker packages volume at the end")
+    p.add_argument("--source", help="clone from this git URL or folder instead of GitHub (development, --dry-run only)")
     args = p.parse_args(argv)
+    summary = {"ok": False, "pr_url": None, "cost_usd": 0.0, "budget_reached": False, "error": None}
+    try:
+        return _main(args, summary)
+    except BaseException as exc:  # still write the summary, then let it crash as before
+        summary["error"] = summary["error"] or f"{type(exc).__name__}: {exc}"
+        raise
+    finally:
+        if args.summary:
+            args.summary.parent.mkdir(parents=True, exist_ok=True)
+            args.summary.write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
+
+def _main(args: argparse.Namespace, summary: dict) -> int:
     from dotenv import dotenv_values, load_dotenv
     load_dotenv(ROOT / ".env")
     from reporter.github import GitHubRepo, ReportError, parse_repo
@@ -64,6 +79,7 @@ def main(argv: list[str] | None = None) -> int:
         ok, info = docker_available()
         if not ok:
             print(f"Stopped: {info}. Or pass --sandbox local for a repo you trust.", file=sys.stderr)
+            summary["error"] = info
             return 2
         docker = DockerOptions()
         print(f"Sandbox: Docker {info}, image {docker.image}")
@@ -71,8 +87,11 @@ def main(argv: list[str] | None = None) -> int:
         print("Sandbox: LOCAL. The repo's code runs on this computer (without our API keys).")
 
     t0 = time.monotonic()
+    site = None
     try:
         owner, name = parse_repo(args.repo)
+        if args.source and not args.dry_run:
+            raise StepFailed("--source is for development: use it with --dry-run")
         gh = None
         if not args.dry_run:  # check the safety rules before any heavy work
             gh = GitHubRepo(os.environ.get("GITHUB_TOKEN", ""), owner, name)
@@ -82,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
         env = {k: v for k, v in dotenv_values(args.env_file).items() if v is not None} if args.env_file else {}
 
         step("1/8 Clone")
-        clone = prepare_clone(owner, name, args.work, gh)
+        clone = prepare_clone(owner, name, args.work, gh, source=args.source)
         config = load_config(clone)  # the repo's .ableo.yml: it can only narrow what we do
         build, start = default_commands(clone)
         build, start = config.build_command or build, config.start_command or start
@@ -149,7 +168,12 @@ def main(argv: list[str] | None = None) -> int:
         pr = report(results, clone, f"{owner}/{name}", dry_run=args.dry_run, draft=args.draft)
     except (ReportError, StepFailed, RuntimeError, ConfigError) as exc:
         print(f"\nStopped: {exc}", file=sys.stderr)
+        summary.update(error=str(exc), cost_usd=round(BUDGET.spent_usd, 4), budget_reached=BUDGET.reached)
         return 2
+    finally:
+        if args.cleanup and site is not None and site.docker:
+            subprocess.run(["docker", "volume", "rm", "-f", site.volume], capture_output=True)
+    summary.update(ok=True, pr_url=pr, cost_usd=round(BUDGET.spent_usd, 4), budget_reached=BUDGET.reached)
     print(f"\nDone in {time.monotonic() - t0:.0f}s.  Claude cost ${BUDGET.spent_usd:.4f}."
           + (f"  PR: {pr}" if pr else ""))
     if BUDGET.reached:
@@ -193,13 +217,13 @@ def run(module: str, argv: list[str]) -> None:
         raise StepFailed(f"{module} failed (exit code {code})")
 
 
-def prepare_clone(owner: str, name: str, work: Path, gh) -> Path:
+def prepare_clone(owner: str, name: str, work: Path, gh, source: str | None = None) -> Path:
     """A clean clone on the default branch, up to date."""
     clone = work / name
-    url = f"https://github.com/{owner}/{name}"
+    url = source or f"https://github.com/{owner}/{name}"
     if not clone.exists():
         work.mkdir(parents=True, exist_ok=True)
-        if gh:
+        if gh and not source:
             gh.git(work, "clone", "-q", url, name, auth=True)
         else:
             _git(work, "clone", "-q", url, name)

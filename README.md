@@ -233,3 +233,16 @@ build:
 - **Ignored paths are read-only for Claude:** it can view them for context but every edit is refused.
 - **It can only narrow:** the file comes from a repo we don't control, so `max_cost` and `pages.max` can lower our limits but never raise them, the sandbox mode is not a setting, and `static:` folders must be inside the repo.
 - **Mistakes are errors:** an unknown setting or rule name stops the run with a clear message, instead of being silently ignored. Read with `yaml.safe_load` (data only, never code).
+
+## Backend (API + worker)
+
+```powershell
+docker compose up -d                                   # Postgres (127.0.0.1:5433) + Redis (127.0.0.1:6379)
+.venv\Scripts\python -m uvicorn api.app:app --reload   # the API: http://127.0.0.1:8000/docs
+.venv\Scripts\arq api.worker.WorkerSettings            # a worker (start more for more runs at once)
+```
+
+- **API** (`api/app.py`): `POST /runs {"repo": "owner/name", "dry_run": true}` saves the run in Postgres, puts it in the Redis queue and answers 202 at once. `GET /runs`, `GET /runs/{id}` show the status: queued → running → done / failed.
+- **Worker** (`api/worker.py`): takes runs from the queue and runs the pipeline **in its own process** (own Claude budget, own log, can be stopped completely). Each run keeps `data/runs/<id>/` (`pipeline.log`, `results/`, `summary.json`); the clone and its Docker volume are deleted at the end.
+- **Safe by default:** a run is never done twice (atomic `queued → running`), never retried automatically (a retry could open a second PR), stopped after 30 minutes (containers included), and marked failed with the reason when something goes wrong.
+- `ABLEO_FAKE_JOB=1` makes the worker do a 3-second fake run (try the queue without Docker or Claude). `ABLEO_RUN_MAX_COST` sets the Claude budget per run (default $5).

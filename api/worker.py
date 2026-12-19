@@ -5,14 +5,29 @@
 
 The API only writes the run in Postgres and puts its id in the queue, then answers at once.
 This program does the slow part in the background:  queued -> running -> done / failed.
-For now the work is fake (a short wait); 17.4 runs the real pipeline.
+
+17.4: each run is the real pipeline (python -m pipeline), in its OWN process, with its own folder:
+    data/runs/<run id>/pipeline.log     everything the pipeline printed
+    data/runs/<run id>/results/         scan.json, located.json, fixes/, verified.json ...
+    data/runs/<run id>/summary.json     the outcome (ok, PR link, cost, error)
+The clone and its Docker packages volume are deleted when the run ends.
+
+Settings (environment): ABLEO_DATA_DIR (default data/), ABLEO_RUN_MAX_COST (USD, default 5),
+ABLEO_FAKE_JOB=1 (a 3-second fake run instead of the pipeline, to try the queue without Docker).
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
+import shutil
+import stat
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from arq.connections import RedisSettings
@@ -21,6 +36,7 @@ from . import db
 
 log = logging.getLogger("ableo.worker")
 LOCAL_REDIS = "redis://127.0.0.1:6379"
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def redis_settings() -> RedisSettings:
@@ -28,9 +44,119 @@ def redis_settings() -> RedisSettings:
 
 
 async def fake_work(run: dict) -> dict:
-    """Stands in for the pipeline until 17.4."""
+    """A 3-second pretend run (ABLEO_FAKE_JOB=1): to try the queue without Docker or Claude."""
     await asyncio.sleep(float(os.environ.get("ABLEO_FAKE_JOB_SECONDS", "3")))
     return {"cost_usd": 0.0, "pr_url": None}
+
+
+# ---------------------------------------------------------------- the real run (17.4)
+
+
+class RunFailed(Exception):
+    """The pipeline stopped. Carries what it still cost."""
+
+    def __init__(self, message: str, cost_usd: float | None = None) -> None:
+        super().__init__(message)
+        self.cost_usd = cost_usd
+
+
+@dataclass
+class RunDirs:
+    base: Path
+
+    @property
+    def results(self) -> Path: return self.base / "results"
+
+    @property
+    def work(self) -> Path: return self.base / "work"  # the clone: deleted at the end
+
+    @property
+    def log(self) -> Path: return self.base / "pipeline.log"
+
+    @property
+    def summary(self) -> Path: return self.base / "summary.json"
+
+
+def run_dirs(run_id: str) -> RunDirs:
+    return RunDirs(Path(os.environ.get("ABLEO_DATA_DIR", ROOT / "data")) / "runs" / run_id)
+
+
+def pipeline_command(run: dict, dirs: RunDirs, extra: list[str] | tuple = ()) -> list[str]:
+    return [sys.executable, "-m", "pipeline", run["repo"],
+            "--results", str(dirs.results), "--work", str(dirs.work), "--summary", str(dirs.summary),
+            "--cleanup", "--max-cost", os.environ.get("ABLEO_RUN_MAX_COST", "5"),
+            *(["--dry-run"] if run["dry_run"] else []), *extra]
+
+
+async def pipeline_work(run: dict, extra_args: list[str] | tuple = (), env: dict | None = None) -> dict:
+    """Run the pipeline for one run, in its own process. Returns {"cost_usd", "pr_url"}.
+
+    Why a separate process, not a function call: each run gets its own Claude budget (the budget
+    is one per process), its own output (the log file), and can be stopped completely on timeout.
+    A crash in one run can't take the worker or the other run down.
+    """
+    dirs = run_dirs(run["id"])
+    dirs.base.mkdir(parents=True, exist_ok=True)
+    cmd = pipeline_command(run, dirs, extra_args)
+    proc_env = {**os.environ, **(env or {}), "ABLEO_RUN_ID": run["id"], "PYTHONIOENCODING": "utf-8"}
+    with open(dirs.log, "wb") as out:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, cwd=ROOT, stdout=out, stderr=subprocess.STDOUT, env=proc_env,
+            start_new_session=sys.platform != "win32")
+        try:
+            code = await proc.wait()
+        except asyncio.CancelledError:  # timeout or shutdown: stop the pipeline and its containers
+            await asyncio.to_thread(_stop_run, proc.pid, run["id"], dirs)
+            raise
+        finally:
+            await asyncio.to_thread(_remove_folder, dirs.work)
+    summary = _read_json(dirs.summary)
+    if code != 0 or not summary.get("ok"):
+        raise RunFailed(summary.get("error") or _tail(dirs.log) or f"the pipeline exited with code {code}",
+                        summary.get("cost_usd"))
+    return {"cost_usd": summary.get("cost_usd"), "pr_url": summary.get("pr_url")}
+
+
+def _stop_run(pid: int, run_id: str, dirs: RunDirs) -> None:
+    """Kill the pipeline and everything it started, including its Docker containers and volume."""
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
+    else:
+        import signal
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    ids = subprocess.run(["docker", "ps", "-aq", "--filter", f"label=ableo.run={run_id}"],
+                         capture_output=True, text=True).stdout.split()
+    if ids:
+        subprocess.run(["docker", "rm", "-f", *ids], capture_output=True)
+    from verifier.sandbox import volume_name
+    for clone in dirs.work.glob("*") if dirs.work.is_dir() else []:
+        subprocess.run(["docker", "volume", "rm", "-f", volume_name(clone)], capture_output=True)
+
+
+def _remove_folder(path: Path) -> None:
+    def make_writable(func, p, _exc):  # git marks some files read-only on Windows
+        os.chmod(p, stat.S_IWRITE)
+        func(p)
+    if path.exists():
+        shutil.rmtree(path, onexc=make_writable)
+
+
+def _read_json(path: Path) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _tail(path: Path, n: int = 15) -> str:
+    try:
+        lines = [l for l in path.read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()]
+    except OSError:
+        return ""
+    return "\n".join(lines[-n:])
 
 
 async def run_job(ctx: dict[str, Any], run_id: str) -> str:
@@ -43,13 +169,18 @@ async def run_job(ctx: dict[str, Any], run_id: str) -> str:
         log.info("run %s is not queued any more: skipped", run_id)
         return "skipped"
     log.info("run %s started: %s", run_id, run["repo"])
-    work = ctx.get("work", fake_work)
+    work = ctx.get("work") or (fake_work if os.environ.get("ABLEO_FAKE_JOB") == "1" else pipeline_work)
     try:
         result = await work(run)
     except asyncio.CancelledError:  # job_timeout reached, or the worker is stopping
         await asyncio.to_thread(db.finish_run, pool, run_id, "failed", error="stopped: took too long or worker shut down")
         raise
-    except Exception as exc:  # a failed run is a normal outcome: record it, don't crash the worker
+    except RunFailed as exc:  # the pipeline stopped (does not build, no credits...): a normal outcome
+        log.info("run %s failed: %s", run_id, str(exc).splitlines()[0] if str(exc) else "")
+        await asyncio.to_thread(db.finish_run, pool, run_id, "failed", error=str(exc)[-4000:],
+                                cost_usd=exc.cost_usd)
+        return "failed"
+    except Exception as exc:  # a bug: record it, don't crash the worker
         log.exception("run %s failed", run_id)
         await asyncio.to_thread(db.finish_run, pool, run_id, "failed", error=f"{type(exc).__name__}: {exc}")
         return "failed"
