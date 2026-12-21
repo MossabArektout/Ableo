@@ -5,6 +5,9 @@ Plain code judges; Claude (the fixer) only gets a retry, with the reason, when a
     1. baseline   build + scan the untouched copy
     2. together   apply all fixes, build + scan once (fast path)
     3. one by one fixes that failed together are checked alone, with up to 2 retries
+                  (no 2nd retry if the 1st one fails in exactly the same way)
+                  A fix that removes most of its issues (>= 80%) without breaking anything is kept
+                  as PARTLY fixed: its open issues move to open_issue_ids and the PR lists them.
     4. final      if step 3 ran, check the verified fixes together once more;
                   if they clash, add them one at a time to find the fix that conflicts,
                   and give it to Claude with the other fixes already in the files
@@ -20,6 +23,8 @@ from typing import Any, Callable
 from fixer.workspace import unified_diff
 
 from .patch import PatchError, apply_all
+
+PARTIAL_MIN = 0.8  # a fix that removes at least this share of its issues (and breaks nothing) is kept
 
 
 @dataclass
@@ -46,6 +51,7 @@ class VerifyResult:
     attempts: list[dict] = field(default_factory=list)
     retry_cost_usd: float = 0.0
     reviewer: dict | None = None  # the Reviewer agent's verdict, if it ran
+    open_issue_ids: list[str] = field(default_factory=list)  # partly fixed: these are still there
 
 
 Checker = Callable[[dict[str, str]], Check]  # file contents -> Check
@@ -144,6 +150,8 @@ class Verifier:
         last = r.attempts[-1] if r.attempts else None
         problems: list[str] = [last["reason"]] if last and not last.get("verified") else []
         retries = 0
+        best: tuple[str, list[str], int] | None = None  # (diff, open issue ids, attempt) of the best partial fix
+        prev: set[str] | None = None
         while True:
             if problems:  # the last try failed: ask Claude for a new fix
                 if retries >= self.max_retries:
@@ -161,9 +169,14 @@ class Verifier:
                 r.attempts.append({"n": n, "source": source, "diff": diff, "reason": problems[0]})
                 continue
             check = self.check(contents)
-            problems = self._problems(check, r, new_issues=self._new_issues(check))
-            if check.build_ok and not check.error:  # the other fixes' issues must stay fixed too
-                problems += [p for b in base for p in self._problems(check, b, new_issues=[])]
+            new_issues = self._new_issues(check)
+            problems = self._problems(check, r, new_issues=new_issues)
+            base_problems = ([p for b in base for p in self._problems(check, b, new_issues=[])]
+                             if check.build_ok and not check.error else [])
+            problems += base_problems  # the other fixes' issues must stay fixed too
+            open_ids = self._open_ids(check, r, new_issues) if not base_problems else None
+            if open_ids and (best is None or len(open_ids) < len(best[1])):
+                best = (diff, open_ids, n)
             if problems and base:
                 problems[0] = (f"Together with the fixes at {', '.join(b.location for b in base)}: "
                                + problems[0])
@@ -174,7 +187,15 @@ class Verifier:
                 return
             r.attempts.append({"n": n, "source": source, "diff": diff, "build_ok": check.build_ok,
                                "reason": "\n".join(problems)})
-            self.log(f"  x attempt {n}: {problems[0].splitlines()[0]}")
+            self.log(f"  x attempt {n}: {problems[0].splitlines()[0]}"
+                     + (f" ({len(open_ids)} of {len(r.issue_ids)} still open)" if open_ids else ""))
+            if source == "retry" and set(problems) == prev:
+                self.log("  same failure as the attempt before: no more retries")
+                break
+            prev = set(problems)
+        if best is not None:
+            self._partly_verified(r, *best)
+            return
         r.status = "failed"
         last = r.attempts[-1]["reason"] if r.attempts else "unknown"
         extra = f" (No retry: {self._no_retry_reason}.)" if self._no_retry_reason else ""
@@ -237,21 +258,55 @@ class Verifier:
                        f"{_describe(issue)}")
         return out
 
+    def _open_ids(self, check: Check, r: VerifyResult, new_issues: list[dict]) -> list[str] | None:
+        """If this fix is good enough to keep partly: the ids of its issues that are still there.
+        None = not keepable (build failed, a new issue, nothing fixed, or too much left)."""
+        if not check.build_ok or check.error:
+            return None
+        pairs = self._target_pairs(r)
+        open_ids = [iid for iid, t in pairs if t["id"] in check.issues]
+        for issue in new_issues:
+            same = [iid for iid, t in pairs
+                    if t["rule"] == issue["rule"] and t.get("selector") == issue.get("selector")]
+            if not same:
+                return None  # a really new issue: never keep
+            open_ids += [i for i in same if i not in open_ids]
+        total = len(r.issue_ids)
+        if not open_ids or not total or (total - len(open_ids)) / total < PARTIAL_MIN:
+            return None
+        # Issues that could not be matched to the baseline count as open too (never claim more).
+        matched = {iid for iid, _ in pairs}
+        return open_ids + [i for i in r.issue_ids if i not in matched and i not in open_ids]
+
+    def _partly_verified(self, r: VerifyResult, diff: str, open_ids: list[str], n: int) -> None:
+        r.diff = diff
+        r.status = "verified"
+        r.open_issue_ids = open_ids
+        r.issue_ids = [i for i in r.issue_ids if i not in open_ids]
+        r.reason = (f"Partly fixed: {len(r.issue_ids)} issue(s) gone, {len(open_ids)} still there. "
+                    "Build passes, no new issues.")
+        r.attempts.append({"n": len(r.attempts) + 1, "source": "partial", "diff": diff, "build_ok": True,
+                           "verified": True, "reason": f"kept attempt {n}: {r.reason}"})
+        self.log(f"  => PARTLY VERIFIED (attempt {n}): {len(r.issue_ids)} fixed, {len(open_ids)} still open")
+
     def _targets(self, r: VerifyResult) -> list[dict]:
-        """The fix's issues as they appear in the baseline (ids can differ between servers)."""
+        return [t for _, t in self._target_pairs(r)]
+
+    def _target_pairs(self, r: VerifyResult) -> list[tuple[str, dict]]:
+        """(issue id, the issue as it appears in the baseline): ids can differ between servers."""
         base = self.baseline.issues if self.baseline else {}
         by_id = {i["id"]: i for i in self.located.get("issues", [])}
         out = []
         for iid in r.issue_ids:
             if iid in base:
-                out.append(base[iid])
+                out.append((iid, base[iid]))
                 continue
             orig = by_id.get(iid)
             if orig:  # same rule and same CSS selector = same element
                 match = next((b for b in base.values() if b["rule"] == orig["rule"]
                               and b.get("selector") == orig.get("selector")), None)
                 if match:
-                    out.append(match)
+                    out.append((iid, match))
         return out
 
     def _new_issues(self, check: Check) -> list[dict]:

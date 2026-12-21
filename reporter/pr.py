@@ -30,6 +30,7 @@ def pr_body(verify_report: dict, located: dict, scan: dict, fixer: dict) -> str:
     skipped = [r for r in not_fixed if _budget_skip(r)]
     not_fixed = [r for r in not_fixed if not _budget_skip(r)]
     visual = [r for r in verified if r.get("review")]
+    partly = [r for r in verified if r.get("open_issue_ids")]
     pages = [p for p in scan.get("pages", []) if p.get("ok")]
     total = len(located.get("issues", []))
 
@@ -40,11 +41,14 @@ def pr_body(verify_report: dict, located: dict, scan: dict, fixer: dict) -> str:
         f"found **{total} issue{'s' if total != 1 else ''}**, and fixed **{_n_issues(verified)}** of them.",
         "",
         "Every fix in this PR was **verified** on a separate copy of the project: "
-        "the build passes, the issue is gone in a new scan, and no new issue appeared.",
+        "the build passes, the issue is gone in a new scan, and no new issue appeared."
+        + (" A partly fixed change says which of its issues are still open." if partly else ""),
         "",
         "| | |",
         "|---|---|",
         f"| Fixed and verified | {len(verified)} change(s), {_n_issues(verified)} issue(s) |",
+        *([f"| Partly fixed (some issues still open) | {len(partly)} change(s), "
+            f"{sum(len(r['open_issue_ids']) for r in partly)} issue(s) open |"] if partly else []),
         f"| Please check visually | {len(visual)} |",
         f"| Needs a human | {len(human)} |",
         f"| Fix failed verification (not in this PR) | {len(failed) + len(not_fixed)} |",
@@ -123,9 +127,19 @@ def _fix_section(n: int, r: dict, issues: dict) -> list[str]:
         out.append("- **Reviewed:** not reviewed (the Reviewer agent had an error); please review carefully.")
     else:
         out.append("- **Reviewed:** no AI review was run for this fix; please review carefully.")
-    tries = len(r.get("attempts", []))
-    out.append(f"- **Verified:** build passes, issue gone, no new issues"
-               + (f" (after {tries} attempts)" if tries > 1 else ""))
+    tries = len([a for a in r.get("attempts", []) if a.get("source") != "partial"])
+    after = f" (after {tries} attempts)" if tries > 1 else ""
+    still = [issues[i] for i in r.get("open_issue_ids") or [] if i in issues]
+    if r.get("open_issue_ids"):
+        out.append(f"- **Partly fixed:** build passes, no new issues, {len(r.get('issue_ids', []))} issue(s) gone{after}. "
+                   f"**{len(r['open_issue_ids'])} still open** (not counted as fixed):")
+        for i in still[:3]:
+            where = ", ".join(f"`{urlsplit(p).path or '/'}`" for p in i.get("pages", [])[:3])
+            out.append(f"  - {i.get('rule', '')}: `{_code(i.get('html', ''))}` on {where}")
+        if len(r["open_issue_ids"]) > 3:
+            out.append(f"  - ...and {len(r['open_issue_ids']) - 3} more")
+    else:
+        out.append(f"- **Verified:** build passes, issue gone, no new issues{after}")
     if r.get("review"):
         out.append("- **Please check visually:** this fix changes how the page looks.")
     out += ["", "<details><summary>Diff</summary>", "", "```diff", r.get("diff", "").strip(), "```", "",

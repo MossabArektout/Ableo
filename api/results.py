@@ -138,6 +138,8 @@ def _outcomes(dirs: RunDirs) -> dict[str, str]:
         for r in verified.get("results", []):
             for iid in r.get("issue_ids", []):
                 out[iid] = "fixed" if r.get("status") == "verified" else "fix_failed"
+            for iid in r.get("open_issue_ids") or []:  # partly fixed: these were tried and are still there
+                out[iid] = "fix_failed"
         for r in verified.get("not_fixed", []):
             for iid in r.get("issue_ids") or []:
                 out.setdefault(iid, "needs_human" if r.get("status") == "flagged" else "fix_failed")

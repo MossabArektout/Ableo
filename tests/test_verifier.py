@@ -135,11 +135,11 @@ class VerifyTests(unittest.TestCase):
         self.assertEqual(r.retry_cost_usd, 0.01)
 
     def test_max_two_retries_then_reason(self):
-        claude = FakeClaude(EMPTY_LINK, BROKEN, GOOD_LINK)
+        claude = FakeClaude(BROKEN, EMPTY_LINK, GOOD_LINK)
         r = verifier(FakeSite(), claude).run([fix(LINK, EMPTY_LINK)])[0]
         self.assertEqual(r.status, "failed")
         self.assertEqual(len(r.attempts), 3)  # first try + 2 retries
-        self.assertIn("build failed", r.reason)
+        self.assertIn("still there", r.reason)
         self.assertEqual(len(claude.diffs), 1)  # the third retry was never asked for
 
     def test_no_credentials_stops_retrying(self):
@@ -194,6 +194,64 @@ class VerifyTests(unittest.TestCase):
         site = lambda contents: Check(False, "boom")
         with self.assertRaises(RuntimeError):
             verifier(site).run([fix(IMG, GOOD_IMG)])
+
+
+    def test_same_failure_twice_stops_retrying(self):
+        claude = FakeClaude(EMPTY_LINK, GOOD_LINK)
+        r = verifier(FakeSite(), claude).run([fix(LINK, EMPTY_LINK)])[0]
+        self.assertEqual(r.status, "failed")
+        self.assertEqual(len(r.attempts), 2)  # first try + 1 retry that failed the same way
+        self.assertEqual(len(claude.diffs), 1)  # the 2nd retry was never asked for
+
+
+MANY = [{"id": f"p{i}", "rule": "color-contrast", "selector": f"a.p{i}", "html": f"<a class=p{i}>",
+         "help": "Contrast", "pages": ["http://localhost/blog"]} for i in range(1, 6)]
+MANY_LOCATED = {"issues": MANY, "locations": [{"file": "x.tsx", "line": 3, "issues": [i["id"] for i in MANY],
+                                               "rules": ["color-contrast"]}]}
+DARKER = diff_of("<span>Bloom</span>", "<span>DARKER</span>")
+DARKER_NEWBUG = diff_of("<span>Bloom</span>", "<span>DARKER NEWBUG</span>")
+
+
+class PartialSite(FakeSite):
+    """5 contrast issues; DARKER fixes 4 of them (p5 stays)."""
+
+    def __call__(self, contents):
+        self.calls += 1
+        text = contents.get("x.tsx", ORIGINAL)
+        issues = {i["id"]: i for i in MANY if "DARKER" not in text or i["id"] == "p5"}
+        if "NEWBUG" in text:
+            issues["new1"] = {"id": "new1", "rule": "region", "selector": "div", "html": "<div>", "help": "x"}
+        return Check(True, "ok", issues)
+
+
+class PartialTests(unittest.TestCase):
+    def _run(self, diff):
+        v = Verifier(PartialSite(), lambda rel: ORIGINAL, MANY_LOCATED, retry_fixer=None)
+        f = {"location": "x.tsx:3", "file": "x.tsx", "line": 3, "rules": ["color-contrast"],
+             "issue_ids": [i["id"] for i in MANY], "status": "fixed", "summary": "", "diff": diff}
+        return v, v.run([f])[0]
+
+    def test_most_issues_gone_is_kept_as_partly_fixed(self):
+        v, r = self._run(DARKER)
+        self.assertEqual(r.status, "verified")
+        self.assertEqual(r.issue_ids, ["p1", "p2", "p3", "p4"])  # only what is really gone counts
+        self.assertEqual(r.open_issue_ids, ["p5"])
+        self.assertIn("DARKER", v.combined_patch([r]))
+        self.assertIn("Partly fixed", r.reason)
+
+    def test_a_new_issue_is_never_kept(self):
+        _, r = self._run(DARKER_NEWBUG)
+        self.assertEqual(r.status, "failed")
+        self.assertEqual(r.diff, "")
+
+    def test_too_much_left_is_not_kept(self):
+        import verifier.verify as vv
+        old, vv.PARTIAL_MIN = vv.PARTIAL_MIN, 0.9  # 4 of 5 = 80% < 90%
+        try:
+            _, r = self._run(DARKER)
+        finally:
+            vv.PARTIAL_MIN = old
+        self.assertEqual(r.status, "failed")
 
 
 class PatchTests(unittest.TestCase):

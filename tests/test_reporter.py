@@ -53,6 +53,15 @@ class PrTextTests(unittest.TestCase):
         self.assertIn("- `c.css:5` **color-contrast**\n", body)
         self.assertIn("`h.tsx:2` **color-contrast**: Same. (×2)", body)  # duplicates grouped
 
+    def test_partly_fixed_says_what_is_still_open(self):
+        part = {**VERIFY["results"][0], "issue_ids": ["i1"], "open_issue_ids": ["i2"]}
+        body = pr_body({**VERIFY, "results": [part]}, LOCATED, SCAN, {"by": "Claude", "cost_usd": 0.1})
+        self.assertIn("fixed **1**", body)  # the open one is not counted
+        self.assertIn("| Partly fixed (some issues still open) | 1 change(s), 1 issue(s) open |", body)
+        self.assertIn("**1 still open** (not counted as fixed)", body)
+        self.assertIn("  - label: `<input>` on `/c`", body)
+        self.assertNotIn("issue gone, no new issues", body)
+
     def test_title_and_commit(self):
         self.assertEqual(pr_title(1), "Accessibility: fix 1 issue (verified by Ableo)")
         msg = commit_message([VERIFY["results"][0]])
