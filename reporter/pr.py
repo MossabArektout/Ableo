@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from urllib.parse import urlsplit
 
@@ -29,7 +30,10 @@ def pr_body(verify_report: dict, located: dict, scan: dict, fixer: dict) -> str:
     # Never tried: the Claude budget ran out before Claude got to them. Not a failed fix.
     skipped = [r for r in not_fixed if _budget_skip(r)]
     not_fixed = [r for r in not_fixed if not _budget_skip(r)]
-    visual = [r for r in verified if r.get("review")]
+    # The Reviewer judged these not good enough: their reason is what the user wants to read.
+    rejected = [r for r in not_fixed if r.get("status") == "rejected"]
+    not_fixed = [r for r in not_fixed if r.get("status") != "rejected"]
+    visual = [r for r in verified if r.get("review") and changes_look(r.get("diff", ""))]
     partly = [r for r in verified if r.get("open_issue_ids")]
     pages = [p for p in scan.get("pages", []) if p.get("ok")]
     total = len(located.get("issues", []))
@@ -53,6 +57,8 @@ def pr_body(verify_report: dict, located: dict, scan: dict, fixer: dict) -> str:
         f"| Needs a human | {len(human)} |",
         f"| Fix failed verification (not in this PR) | {len(failed) + len(not_fixed)} |",
     ]
+    if rejected:
+        out.append(f"| Rejected by the Reviewer (not in this PR) | {len(rejected)} |")
     if skipped:
         out.append(f"| Not finished: Claude budget reached | {len(skipped)} |")
     ignored = located.get("ignored", [])
@@ -69,13 +75,7 @@ def pr_body(verify_report: dict, located: dict, scan: dict, fixer: dict) -> str:
     if human:
         out += ["### Needs a human", "",
                 "These need a decision or content that the code can't provide.", ""]
-        lines = []
-        for r in human:
-            reason = (r.get("flag") or {}).get("reason") or r.get("summary") or ""
-            lines.append(f"`{r['location']}` **{', '.join(r['rules'])}**: {reason}")
-        for line, count in Counter(lines).items():  # same place + same reason: one line with a count
-            times = f" (×{count})" if count > 1 else ""
-            out.append(f"- {line}{times}")
+        out += _human_lines(human, issues)
         out.append("")
 
     if failed or not_fixed:
@@ -86,6 +86,14 @@ def pr_body(verify_report: dict, located: dict, scan: dict, fixer: dict) -> str:
             out.append(f"- `{r['location']}` **{', '.join(r['rules'])}**: {reason}")
         for r in not_fixed:
             out.append(f"- `{r['location']}` **{', '.join(r['rules'])}**: {(r.get('error') or '')[:300]}")
+        out.append("")
+
+    if rejected:
+        out += ["### Rejected by the Reviewer", "", "Ableo's Reviewer agent judged these fixes not good enough, "
+                "so they are not in this PR. Its reasons:", ""]
+        for r in rejected:
+            reason = (r.get("error") or "").removeprefix("Rejected by the reviewer: ")
+            out.append(f"- `{r['location']}` **{', '.join(r['rules'])}**: {_one_line(reason, 600)}")
         out.append("")
 
     if skipped:
@@ -140,7 +148,7 @@ def _fix_section(n: int, r: dict, issues: dict) -> list[str]:
             out.append(f"  - ...and {len(r['open_issue_ids']) - 3} more")
     else:
         out.append(f"- **Verified:** build passes, issue gone, no new issues{after}")
-    if r.get("review"):
+    if r.get("review") and changes_look(r.get("diff", "")):
         out.append("- **Please check visually:** this fix changes how the page looks.")
     out += ["", "<details><summary>Diff</summary>", "", "```diff", r.get("diff", "").strip(), "```", "",
             "</details>", ""]
@@ -159,3 +167,89 @@ def _code(html: str, n: int = 120) -> str:
 def _budget_skip(r: dict) -> bool:
     """A fixer result that never ran because the budget was reached (not a fix that failed)."""
     return (r.get("error") or "").startswith("BudgetExceeded")
+
+
+def _one_line(text: str, n: int) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= n else text[:n] + "..."
+
+
+# ---------------------------------------------------------------- does a change affect the look?
+
+_STYLE_FILES = (".css", ".scss", ".sass", ".less", ".styl", ".pcss")
+# Attributes that never change how the page looks (only what assistive tech reads).
+_NOT_VISUAL_ATTR = re.compile(
+    r"""\s(?:aria-[\w-]+|alt|role|tabIndex|tabindex|htmlFor|for|id|lang|title|scope|headers|autoComplete|autocomplete)"""
+    r"""=(?:\{[^{}]*\}|"[^"]*"|'[^']*')""")
+_HEADING = re.compile(r"(</?)h[1-6]\b")
+
+
+def changes_look(diff: str) -> bool:
+    """False only when we are sure the change is invisible: same classes and styles, only
+    accessibility attributes added or changed, or a heading level changed on an element that
+    keeps its classes. Anything else (CSS files, classes, colors, new elements) counts as visual."""
+    if not diff.strip():
+        return False
+    files = re.findall(r"^\+\+\+ b/(.+)$", diff, re.M)
+    if any(f.lower().endswith(_STYLE_FILES) for f in files):
+        return True
+    removed = [l[1:] for l in diff.splitlines() if l.startswith("-") and not l.startswith("---")]
+    added = [l[1:] for l in diff.splitlines() if l.startswith("+") and not l.startswith("+++")]
+
+    def norm(lines: list[str]) -> str:
+        text = " ".join(" ".join(lines).split())
+        text = _NOT_VISUAL_ATTR.sub("", text)
+        # <h3 className="..."> -> <h2 className="..."> keeps its look when it keeps its classes.
+        if re.search(r"\bclass(Name)?=", text):
+            text = _HEADING.sub(r"\1hX", text)
+        return text
+    return norm(removed) != norm(added)
+
+
+# ---------------------------------------------------------------- needs a human
+
+# What to do when an element is not in the source code (Markdown / CMS content, a library).
+_HINTS = {
+    "scrollable-region-focusable": "can't be scrolled with the keyboard. Add `tabindex=\"0\"` to these "
+                                   "elements where the content is turned into HTML (e.g. a rehype plugin "
+                                   "for Markdown code blocks, or your CMS template).",
+    "color-contrast": "has low text contrast. Change the color where this content gets its style "
+                      "(the CMS theme, the Markdown/typography styles, or the library's options).",
+    "image-alt": "has no alt text. Add a description in the content itself (Markdown `![text](...)` or the "
+                 "CMS image field).",
+    "link-name": "has no accessible name. Add link text in the content, or an `aria-label` in the "
+                 "component that renders it.",
+    "frame-title": "has no title. Add a `title` where the embed is added (the content or the embed's settings).",
+    "video-caption": "has no captions. Add a captions file (WebVTT) to the video.",
+}
+
+
+def _human_lines(human: list[dict], issues: dict) -> list[str]:
+    """One line per (place, rule, reason), with how many, where, and what to do."""
+    groups: dict[tuple, list[dict]] = {}
+    for r in human:
+        reason = (r.get("flag") or {}).get("reason") or r.get("summary") or ""
+        groups.setdefault((r["location"], tuple(r["rules"]), reason), []).append(r)
+    out = []
+    for (location, rules, reason), rs in groups.items():
+        its = [issues[i] for r in rs for i in (r.get("issue_ids") or []) if i in issues]
+        pages = list(dict.fromkeys(urlsplit(p).path or "/" for i in its for p in i.get("pages", [])))
+        where = ", ".join(f"`{p}`" for p in pages[:3]) + (f" (+{len(pages) - 3} more)" if len(pages) > 3 else "")
+        count = len(its) or len(rs)
+        not_in_code = any((r.get("flag") or {}).get("kind") == "not_in_code" for r in rs)
+        hint = _HINTS.get(rules[0]) if len(rules) == 1 else None
+        what = f"{count} element{'s' if count != 1 else ''}"
+        place = f"`{location}` " if location != "-" else ""
+        if not_in_code:  # Markdown / CMS content or a library: say where and what to do
+            example = f" (e.g. `{_code(its[0].get('html', ''), 60)}`)" if its else ""
+            line = f"- **{', '.join(rules)}**: {what}{example}" + (f" on {where}" if where else "")
+            line += (f" {hint}" if hint else ": not found in the code.")
+            line += " They come from content or a library, not from a line of code Ableo could change."
+        else:  # flagged on purpose (e.g. captions need a real transcript): the reason says why
+            line = f"- {place}**{', '.join(rules)}**: {reason}"
+            if location == "-" and (where or count > 1):
+                line += f" ({what}" + (f" on {where}" if where else "") + ")"
+            elif len(rs) > 1:
+                line += f" (×{len(rs)})"
+        out.append(line)
+    return out

@@ -90,6 +90,18 @@ class ReviewerTests(unittest.TestCase):
         self.assertEqual(out["diff"], "")
         self.assertIn("still bad", out["error"])
 
+    def test_refix_out_of_budget_keeps_the_reviewers_reason(self):
+        from types import SimpleNamespace
+        client = FakeClient(reply(submit("reject", "4.5:1 is borderline and dark mode is not checked.")))
+        broke = SimpleNamespace(status="failed", error="BudgetExceeded: budget reached: spent $0.98 of $1.00",
+                                summary="", cost_usd=0.0, diff="")
+        out = review_loop(task(), self.fix(ALT_BAD), Reviewer(client, self.repo), lambda t, f: broke, max_rounds=2)
+        self.assertEqual(out["status"], "rejected")
+        self.assertIn("4.5:1 is borderline", out["error"])  # the reviewer's words, not the budget error
+        self.assertIn("the Claude budget ran out", out["error"])
+        self.assertNotIn("BudgetExceeded", out["error"])
+        self.assertEqual(out["reviewer"]["verdict"], "reject")
+
     def test_no_verdict_keeps_fix_but_marks_it(self):
         client = FakeClient(reply(text("Looks fine."), stop="end_turn"))
         out = review_loop(task(), self.fix(ALT_EMPTY), Reviewer(client, self.repo), None)

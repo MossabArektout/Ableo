@@ -62,6 +62,42 @@ class PrTextTests(unittest.TestCase):
         self.assertIn("  - label: `<input>` on `/c`", body)
         self.assertNotIn("issue gone, no new issues", body)
 
+    def test_rejected_shows_the_reviewers_reason(self):
+        v = {**VERIFY, "not_fixed": [{"location": "m.tsx:5", "rules": ["color-contrast"], "status": "rejected",
+                                      "error": "Rejected by the reviewer: 4.5:1 is borderline."}]}
+        body = pr_body(v, LOCATED, SCAN, {"by": "Claude", "cost_usd": 0.1})
+        self.assertIn("| Rejected by the Reviewer (not in this PR) | 1 |", body)
+        self.assertIn("### Rejected by the Reviewer", body)
+        self.assertIn("- `m.tsx:5` **color-contrast**: 4.5:1 is borderline.", body)
+        self.assertIn("| Fix failed verification (not in this PR) | 1 |", body)  # only b.tsx failed verifying
+
+    def test_visual_warning_only_for_visible_changes(self):
+        from reporter.pr import changes_look
+        h = "--- a/x.tsx\n+++ b/x.tsx\n@@ -1 +1 @@\n-<h3 className=\"a\">{n}</h3>\n+<h2 className=\"a\">{n}</h2>\n"
+        alt = "--- a/x.tsx\n+++ b/x.tsx\n@@ -1 +1 @@\n-<img src={a} />\n+<img src={a} alt=\"Logo\" />\n"
+        cls = "--- a/x.tsx\n+++ b/x.tsx\n@@ -1 +1 @@\n-<a className=\"text-pink-500\">\n+<a className=\"text-pink-600\">\n"
+        css = "--- a/c.css\n+++ b/c.css\n@@ -1 +1 @@\n-a { color: #999 }\n+a { color: #555 }\n"
+        bare = "--- a/x.tsx\n+++ b/x.tsx\n@@ -1 +1 @@\n-<h3>{n}</h3>\n+<h2>{n}</h2>\n"  # tag styles may apply
+        self.assertEqual([changes_look(d) for d in (h, alt, cls, css, bare)], [False, False, True, True, True])
+        r = {**VERIFY["results"][0], "review": True, "diff": h}
+        body = pr_body({**VERIFY, "results": [r]}, LOCATED, SCAN, {"by": "Claude", "cost_usd": 0.1})
+        self.assertIn("| Please check visually | 0 |", body)
+        self.assertNotIn("Please check visually:**", body)
+
+    def test_needs_a_human_says_what_to_do(self):
+        located = {"issues": LOCATED["issues"] + [
+            {"id": f"s{n}", "rule": "scrollable-region-focusable", "html": "<pre class=\"language-js\">",
+             "pages": [f"http://localhost/blog/p{n}"]} for n in (1, 2)]}
+        v = {**VERIFY, "not_fixed": [{"location": "-", "rules": ["scrollable-region-focusable"], "issue_ids": [f"s{n}"],
+                                      "status": "flagged", "flag": {"kind": "not_in_code",
+                                                                    "reason": "no <pre> element in the code"}}
+                                     for n in (1, 2)]}
+        body = pr_body(v, located, SCAN, {"by": "Claude", "cost_usd": 0.1})
+        self.assertIn("**scrollable-region-focusable**: 2 elements", body)
+        self.assertIn("`/blog/p1`, `/blog/p2`", body)
+        self.assertIn('tabindex=\"0\"', body)
+        self.assertNotIn("`-`", body)
+
     def test_title_and_commit(self):
         self.assertEqual(pr_title(1), "Accessibility: fix 1 issue (verified by Ableo)")
         msg = commit_message([VERIFY["results"][0]])

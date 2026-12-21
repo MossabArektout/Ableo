@@ -169,12 +169,22 @@ def review_loop(task: Task, fix: FixResult | dict, reviewer: Reviewer,
         keep = {k: current[k] for k in ("location", "file", "line", "rules", "issue_ids", "review")}
         current = {**asdict(new), **keep}
     last = rounds[-1]
-    current["reviewer"] = {"verdict": last["verdict"], "reason": last["reason"],
-                           "suggestion": last.get("suggestion"), "rounds": len([x for x in rounds if x["verdict"] in ("approve", "reject")])}
+    # The reviewer's own words. If the fixer's new attempt then failed (e.g. the budget ran out),
+    # that is the LAST round, but the reason the user needs is still the reviewer's.
+    verdicts = [x for x in rounds if x["verdict"] in ("approve", "reject")]
+    judged = verdicts[-1] if verdicts and last["verdict"] != "error" else last
+    current["reviewer"] = {"verdict": judged["verdict"],
+                           "reason": judged["reason"], "suggestion": judged.get("suggestion"),
+                           "rounds": len(verdicts)}
     current["review_rounds"] = rounds
     current["review_cost_usd"] = round(extra_cost, 5)
     if last["verdict"] != "approve" and last["verdict"] != "error":
         current["status"] = "rejected"
-        current["error"] = f"Rejected by the reviewer: {last['reason']}"
+        current["error"] = f"Rejected by the reviewer: {judged['reason']}"
+        if last["verdict"].startswith("fixer_"):
+            why = (last.get("reason") or "").split(":")[0]  # e.g. "BudgetExceeded"
+            budget = "budget" in (last.get("reason") or "").lower()
+            current["error"] += (" (Ableo did not make a new fix: the Claude budget ran out.)" if budget
+                                 else f" (Ableo's new fix did not work: {why}.)")
         current["diff"] = ""
     return current
