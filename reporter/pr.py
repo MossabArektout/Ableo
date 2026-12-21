@@ -26,6 +26,9 @@ def pr_body(verify_report: dict, located: dict, scan: dict, fixer: dict) -> str:
     failed = [r for r in results if r["status"] != "verified"]
     human = [r for r in verify_report.get("not_fixed", []) if r.get("status") == "flagged"]
     not_fixed = [r for r in verify_report.get("not_fixed", []) if r.get("status") != "flagged"]
+    # Never tried: the Claude budget ran out before Claude got to them. Not a failed fix.
+    skipped = [r for r in not_fixed if _budget_skip(r)]
+    not_fixed = [r for r in not_fixed if not _budget_skip(r)]
     visual = [r for r in verified if r.get("review")]
     pages = [p for p in scan.get("pages", []) if p.get("ok")]
     total = len(located.get("issues", []))
@@ -46,6 +49,8 @@ def pr_body(verify_report: dict, located: dict, scan: dict, fixer: dict) -> str:
         f"| Needs a human | {len(human)} |",
         f"| Fix failed verification (not in this PR) | {len(failed) + len(not_fixed)} |",
     ]
+    if skipped:
+        out.append(f"| Not finished: Claude budget reached | {len(skipped)} |")
     ignored = located.get("ignored", [])
     if ignored:
         src = located.get("locator", {}).get("config") or ".ableo.yml"
@@ -77,6 +82,13 @@ def pr_body(verify_report: dict, located: dict, scan: dict, fixer: dict) -> str:
             out.append(f"- `{r['location']}` **{', '.join(r['rules'])}**: {reason}")
         for r in not_fixed:
             out.append(f"- `{r['location']}` **{', '.join(r['rules'])}**: {(r.get('error') or '')[:300]}")
+        out.append("")
+
+    if skipped:
+        out += ["### Not finished: budget reached", "", "The Claude budget for this run ran out before Ableo could finish these. "
+                "Run Ableo again with a higher `--max-cost` to fix them.", ""]
+        for r in skipped:
+            out.append(f"- `{r['location']}` **{', '.join(r['rules'])}**")
         out.append("")
 
     scanned = ", ".join(f"`{urlsplit(p['url']).path or '/'}`" for p in pages[:15])
@@ -128,3 +140,8 @@ def _n_issues(results: list[dict]) -> int:
 def _code(html: str, n: int = 120) -> str:
     html = " ".join(html.split()).replace("`", "'")
     return html if len(html) <= n else html[:n] + "..."
+
+
+def _budget_skip(r: dict) -> bool:
+    """A fixer result that never ran because the budget was reached (not a fix that failed)."""
+    return (r.get("error") or "").startswith("BudgetExceeded")

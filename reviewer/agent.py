@@ -113,9 +113,8 @@ class Reviewer:
                                       cache_control={"type": "ephemeral"})
         if self.fallbacks:
             kwargs.update(betas=[FALLBACK_BETA], fallbacks="default")
-        BUDGET.check()
-        response = self.client.beta.messages.create(**kwargs)
-        BUDGET.charge(self.model, response.usage)
+        # stop before spending more than the run's limit
+        response = BUDGET.call(self.model, lambda: self.client.beta.messages.create(**kwargs))
         return response
 
     @staticmethod

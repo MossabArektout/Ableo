@@ -174,9 +174,8 @@ class Fixer:
         if self.fallbacks:
             # If the model declines a request, the API retries it on a fallback model.
             kwargs.update(betas=[FALLBACK_BETA], fallbacks="default")
-        BUDGET.check()  # stop before spending more than the run's limit
-        response = self.client.beta.messages.create(**kwargs)
-        BUDGET.charge(self.model, response.usage)
+        # stop before spending more than the run's limit
+        response = BUDGET.call(self.model, lambda: self.client.beta.messages.create(**kwargs))
         return response
 
     def fix(self, task: Task, feedback: str | None = None) -> FixResult:

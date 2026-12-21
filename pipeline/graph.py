@@ -29,6 +29,7 @@ from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 ROOT = Path(__file__).resolve().parent.parent
+REVIEW_SHARE = 0.3  # part of the Claude budget kept for the Reviewer and the Verifier's retries
 
 
 class RunState(TypedDict, total=False):
@@ -138,6 +139,9 @@ def fix(state: RunState) -> dict:
         extra = [a for f in o.get("family") or [] for a in ("--family", f)]
         extra += ["--limit", str(o["limit"])] if o.get("limit") else []
         extra += ["--no-ai-plan"] if o.get("no_ai_plan") else []
+        from fixer.budget import BUDGET
+        # Keep money for the Reviewer and the Verifier's retries: the fixers spend at most 70%.
+        BUDGET.hold_back(REVIEW_SHARE)
         run("orchestrator", [str(results / "located.json"), "--repo", state["clone"],
                              "--out", str(results / "fixes"), "--workers", str(o["workers"]), *extra])
     (results / "fixes" / "reviewed.json").unlink(missing_ok=True)  # never let an old review leak in
@@ -147,6 +151,7 @@ def fix(state: RunState) -> dict:
 def review(state: RunState) -> dict:
     """6/8: the Reviewer agent (Claude) judges each fix; rejected ones go back to the fixer."""
     step("6/8 Review")
+    _release_budget()
     results = Path(state["results"])
     run("reviewer", [state["fixes"], "--repo", state["clone"], "--located", str(results / "located.json"),
                      "--workers", str(state["options"]["workers"])])
@@ -157,6 +162,7 @@ def verify(state: RunState) -> dict:
     """7/8: rebuild with each fix and scan again: only fixes that pass go to the PR."""
     o = state["options"]
     step("7/8 Verify")
+    _release_budget()
     if o.get("no_review"):
         print("(no review: the PR will say these fixes had no AI review)")
     results = Path(state["results"])
@@ -222,6 +228,11 @@ def run(module: str, argv: list[str]) -> None:
                          "Or pass --fixes to use an existing fixes.json.")
     if code not in (0, None):
         raise StepFailed(f"{module} failed (exit code {code})")
+
+
+def _release_budget() -> None:
+    from fixer.budget import BUDGET
+    BUDGET.release_hold()  # the money held back during fixing is for this step
 
 
 def _done(state: RunState, name: str) -> list[str]:

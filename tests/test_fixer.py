@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 from fixer import Fixer, Workspace, load_policy, plan
 from fixer.agent import Task
-from fixer.budget import BUDGET, set_limit
+from fixer.budget import BUDGET, BudgetExceeded, set_limit
 from fixer.workspace import ToolError
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -264,12 +264,13 @@ class AgentTests(unittest.TestCase):
             ]
             client = FakeClient(*script)
             r = Fixer(client, self.ws, POLICY).fix(task())
-            # 2 calls fit ($0.0162 spent, over $0.01), the 3rd is never sent
-            self.assertEqual(len(client.requests), 2)
+            # 1 call ($0.0081). The 2nd (about 1.5 x $0.0081) would go over $0.01: never sent.
+            self.assertEqual(len(client.requests), 1)
             self.assertEqual(r.status, "failed")
             self.assertIn("budget reached", r.error)
             self.assertEqual(self.ws.changes, {})  # the half-done fix is undone
-            self.assertAlmostEqual(BUDGET.spent_usd, 0.0162)
+            self.assertAlmostEqual(BUDGET.spent_usd, 0.0081)
+            self.assertLessEqual(BUDGET.spent_usd, 0.01)  # stopped under the limit
             self.assertTrue(BUDGET.reached)
 
             # The next task fails at once: no API call at all.
@@ -279,6 +280,36 @@ class AgentTests(unittest.TestCase):
             self.assertIn("budget reached", r2.error)
         finally:
             set_limit(None)
+
+    def test_running_calls_reserve_their_estimate(self):
+        # Parallel fixers: a call that is still running counts, so they can't all start at the last cent.
+        from fixer.budget import Budget
+        b = Budget(0.03)
+        usage = SimpleNamespace(input_tokens=1000, output_tokens=200, cache_read_input_tokens=500,
+                                cache_creation_input_tokens=0)
+        resp = SimpleNamespace(usage=usage)
+        b.call("claude-opus-5-5", lambda: resp)  # $0.0081 spent; the next call is estimated at ~$0.012
+
+        def while_running():  # a 2nd call is running (~$0.012 reserved): a 3rd would make ~$0.032
+            with self.assertRaises(BudgetExceeded):
+                b.call("claude-opus-5-5", lambda: resp)
+            return resp
+        b.call("claude-opus-5-5", while_running)
+        self.assertAlmostEqual(b.spent_usd, 0.0162)
+        self.assertAlmostEqual(b.reserved_usd, 0.0)
+        self.assertTrue(b.reached)
+
+    def test_hold_back_keeps_money_for_the_review(self):
+        from fixer.budget import Budget
+        b = Budget(1.0)
+        b.hold_back(0.3)
+        b.spent_usd = 0.7
+        with self.assertRaises(BudgetExceeded) as e:
+            b.call("claude-opus-5-5", lambda: None)
+        self.assertIn("fixers' share", str(e.exception))
+        b.release_hold()
+        b.check()  # the Reviewer may spend the last $0.30
+        self.assertFalse(b.stopped)
 
     def test_no_limit_by_default(self):
         set_limit(None)

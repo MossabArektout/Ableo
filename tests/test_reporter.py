@@ -38,6 +38,21 @@ class PrTextTests(unittest.TestCase):
         self.assertIn("`b.tsx:3` **label**: The build failed:", body)
         self.assertIn("$0.1200", body)
 
+    def test_budget_skips_are_not_failures(self):
+        v = {**VERIFY, "not_fixed": VERIFY["not_fixed"] + [
+            {"location": "c.css:5", "rules": ["color-contrast"], "status": "failed",
+             "error": "BudgetExceeded: budget reached: spent $0.4900 of $0.50"},
+            {"location": "h.tsx:2", "rules": ["color-contrast"], "status": "flagged",
+             "flag": {"reason": "Same."}},
+            {"location": "h.tsx:2", "rules": ["color-contrast"], "status": "flagged",
+             "flag": {"reason": "Same."}}]}
+        body = pr_body(v, LOCATED, SCAN, {"by": "Claude", "cost_usd": 0.49})
+        self.assertIn("| Fix failed verification (not in this PR) | 1 |", body)  # only b.tsx
+        self.assertIn("| Not finished: Claude budget reached | 1 |", body)
+        self.assertIn("### Not finished: budget reached", body)
+        self.assertIn("- `c.css:5` **color-contrast**\n", body)
+        self.assertIn("`h.tsx:2` **color-contrast**: Same. (×2)", body)  # duplicates grouped
+
     def test_title_and_commit(self):
         self.assertEqual(pr_title(1), "Accessibility: fix 1 issue (verified by Ableo)")
         msg = commit_message([VERIFY["results"][0]])
