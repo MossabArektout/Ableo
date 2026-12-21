@@ -139,6 +139,7 @@ def fix(state: RunState) -> dict:
         extra = [a for f in o.get("family") or [] for a in ("--family", f)]
         extra += ["--limit", str(o["limit"])] if o.get("limit") else []
         extra += ["--no-ai-plan"] if o.get("no_ai_plan") else []
+        extra += ["--model", o["model"]] if o.get("model") else []
         from fixer.budget import BUDGET
         # Keep money for the Reviewer and the Verifier's retries: the fixers spend at most 70%.
         BUDGET.hold_back(REVIEW_SHARE)
@@ -154,7 +155,8 @@ def review(state: RunState) -> dict:
     _release_budget()
     results = Path(state["results"])
     run("reviewer", [state["fixes"], "--repo", state["clone"], "--located", str(results / "located.json"),
-                     "--workers", str(state["options"]["workers"])])
+                     "--workers", str(state["options"]["workers"]),
+                     *(["--model", state["options"]["model"]] if state["options"].get("model") else [])])
     return {"fixes": str(Path(state["fixes"]).with_name("reviewed.json")), "steps_done": _done(state, "review")}
 
 

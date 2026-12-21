@@ -47,6 +47,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--draft", action="store_true", help="open the PR as a draft")
     p.add_argument("--sandbox", choices=["docker", "local"], default="docker",
                    help="where the repo's install/build/start run: docker (default, safe) or local (trusted repos only)")
+    p.add_argument("--model", help="Claude model for the agents, e.g. claude-sonnet-5-5 (default: the agents' own, Opus 5.5)")
     p.add_argument("--max-cost", type=float, default=5.0,
                    help="most USD to spend on Claude in this run, 0 = no limit (default: 5)")
     p.add_argument("--summary", type=Path, help="write the outcome here as JSON (for the worker)")
@@ -100,7 +101,7 @@ def _main(args: argparse.Namespace, summary: dict) -> int:
                "family": args.family, "limit": args.limit, "fixes": str(args.fixes) if args.fixes else None,
                "workers": args.workers, "no_ai_plan": args.no_ai_plan, "no_review": args.no_review,
                "dry_run": args.dry_run, "draft": args.draft, "sandbox": args.sandbox,
-               "max_cost": args.max_cost, "source": args.source}
+               "max_cost": args.max_cost, "source": args.source, "model": args.model}
     t0 = time.monotonic()
     state: dict = {}
     try:
