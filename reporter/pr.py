@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from urllib.parse import urlsplit
 
 
@@ -59,9 +60,13 @@ def pr_body(verify_report: dict, located: dict, scan: dict, fixer: dict) -> str:
     if human:
         out += ["### Needs a human", "",
                 "These need a decision or content that the code can't provide.", ""]
+        lines = []
         for r in human:
             reason = (r.get("flag") or {}).get("reason") or r.get("summary") or ""
-            out.append(f"- `{r['location']}` **{', '.join(r['rules'])}**: {reason}")
+            lines.append(f"`{r['location']}` **{', '.join(r['rules'])}**: {reason}")
+        for line, count in Counter(lines).items():  # same place + same reason: one line with a count
+            times = f" (×{count})" if count > 1 else ""
+            out.append(f"- {line}{times}")
         out.append("")
 
     if failed or not_fixed:

@@ -7,6 +7,7 @@ declaration that sets that exact color. CSS variables are followed one step.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 
@@ -70,10 +71,15 @@ def parse_css(text: str, file: str) -> list[Rule]:
         if c == "{":
             sel = " ".join("".join(buf).split())
             buf, has_content = [], False
-            if sel.startswith("@"):
+            if sel.startswith("@theme"):
+                # Tailwind v4: "@theme { --color-primary-500: ... }" holds the color variables.
+                rule = Rule(file, sel, buf_line, [])
+                rules.append(rule)
+                stack.append((sel, rule))
+            elif sel.startswith("@"):
                 stack.append((sel, None))
             else:
-                parent = next((s for s, r in reversed(stack) if r is not None), None)
+                parent = next((s for s, r in reversed(stack) if r is not None and not s.startswith("@")), None)
                 full = _nest(parent, sel)
                 rule = Rule(file, full, buf_line, [])
                 rules.append(rule)
@@ -126,10 +132,45 @@ def colors_in(value: str) -> set[str]:
         out.add("#" + h[:6])
     for m in _RGB.finditer(value):
         out.add("#" + "".join(f"{int(x):02x}" for x in m.groups()))
+    for m in _OKLCH.finditer(value):
+        out.add(_oklch_to_hex(*m.groups()))
     for word in re.findall(r"[a-z]+", value.lower()):
         if word in _NAMED:
             out.add(_NAMED[word])
     return out
+
+
+_OKLCH = re.compile(r"oklch\(\s*([\d.]+)(%?)\s+([\d.]+)\s+([\d.]+)")
+
+
+def _oklch_to_hex(l: str, pct: str, c: str, h: str) -> str:
+    """oklch(0.656 0.241 354.3) -> "#f6339a" (Tailwind v4 colors), clipped to sRGB like browsers show it."""
+    L = float(l) / (100 if pct else 1)
+    a = float(c) * math.cos(math.radians(float(h)))
+    b = float(c) * math.sin(math.radians(float(h)))
+    l_ = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3
+    m_ = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3
+    s_ = (L - 0.0894841775 * a - 1.2914855480 * b) ** 3
+    rgb = (4.0767416621 * l_ - 3.3077115913 * m_ + 0.2309699292 * s_,
+           -1.2684380046 * l_ + 2.6097574011 * m_ - 0.3413193965 * s_,
+           -0.0041960863 * l_ - 0.7034186147 * m_ + 1.7076147010 * s_)
+
+    def channel(x: float) -> int:
+        x = min(1.0, max(0.0, x))
+        x = 12.92 * x if x <= 0.0031308 else 1.055 * x ** (1 / 2.4) - 0.055
+        return round(x * 255)
+    return "#" + "".join(f"{channel(x):02x}" for x in rgb)
+
+
+def same_color(a: str | None, b: str | None, tol: int = 6) -> bool:
+    """Equal within a few steps per channel (oklch -> sRGB rounding differs a little between tools)."""
+    if not a or not b:
+        return False
+    return all(abs(int(a[i:i + 2], 16) - int(b[i:i + 2], 16)) <= tol for i in (1, 3, 5))
+
+
+def has_color(measured: set[str | None], value: str) -> bool:
+    return any(same_color(m, c) for m in measured for c in colors_in(value))
 
 
 def axe_colors(failure_summary: str) -> tuple[str | None, str | None]:
@@ -185,14 +226,17 @@ def find_color_decl(rules: list[Rule], tag: str, classes: set[str], el_id: str |
         for d in rule.decls:
             if d.prop not in ("color", "background", "background-color", "opacity"):
                 continue
-            values = colors_in(d.value)
+            values = d.value
+            v = _VAR.search(d.value)
+            if v and v.group(1) in variables:  # color: var(--x): also look at --x's value
+                values += " " + variables[v.group(1)][1].value
             score = float(match)
             kind = d.prop
             if d.prop == "color":
                 score += 1
-                if fg and fg in values:
+                if has_color({fg}, values):
                     score += 6
-            elif bg and bg in values:
+            elif has_color({bg}, values):
                 score += 4
             if rule.file in prefer_files:
                 score += 1
@@ -201,12 +245,17 @@ def find_color_decl(rules: list[Rule], tag: str, classes: set[str], el_id: str |
     if best is None:
         return None
     score, rule, d, kind = best
+    match = max(_compound_matches(_last_compound(s), tag, classes, el_id) for s in rule.selector.split(","))
     result = {"file": rule.file, "line": d.line, "selector": rule.selector,
-              "property": d.prop, "value": d.value}
+              "property": d.prop, "value": d.value,
+              # How sure: the selector names the element's class or id (>= 3, not just its tag),
+              # and/or the rule sets the exact color axe measured.
+              "match": match, "color_match": has_color({fg, bg}, d.value)}
     # color: var(--muted)  ->  also point at "--muted: #aaa"
     m = _VAR.search(d.value)
     if m and m.group(1) in variables:
         vrule, vdecl = variables[m.group(1)]
         result["variable"] = {"file": vrule.file, "line": vdecl.line,
                               "name": m.group(1), "value": vdecl.value}
+        result["color_match"] = result["color_match"] or has_color({fg, bg}, vdecl.value)
     return result

@@ -580,6 +580,30 @@ def _attach_css(result: dict, issue: dict, target: HtmlElement, idx: RepoIndex,
     result["colors"] = {"foreground": fg, "background": bg}
 
 
+def _css_only(result: dict) -> dict:
+    """A color issue on an element that is not in the code (Markdown / CMS content, e.g. a
+    link or highlighted code in a blog post) can still be fixed: in the stylesheet rule that
+    gives it the failing color. Only for a real rule in a style file, never a guess."""
+    css = result.get("css") or {}
+    if Path(css.get("file") or "").suffix.lower() not in STYLE_EXT:
+        return result  # no rule, or only the "class on the element" fallback
+    strong = css.get("match", 0) >= 3  # the selector names the element's class or id
+    if not (strong or css.get("color_match")):
+        return result  # e.g. a bare "a { }" rule with another color: not proof enough
+    return {
+        "status": "found", "file": css["file"], "line": css["line"], "column": 1,
+        "confidence": "medium" if strong and css.get("color_match") else "low",
+        "score": result.get("score", 0), "snippet": f"{css['selector']} {{ {css['property']}: {css['value']} }}",
+        "reasons": ["the element is not in the code (Markdown or CMS content?): "
+                    "fix the CSS rule that gives it this color",
+                    f"selector {css['selector']}" + (" sets the exact color axe measured"
+                                                     if css.get("color_match") else "")],
+        "alternatives": [], "css": css, "colors": result.get("colors"),
+        "css_only": True,
+        "element_guess": {"file": result.get("file"), "line": result.get("line")} if result.get("file") else None,
+    }
+
+
 # ---------------------------------------------------------------- public API
 
 
@@ -626,6 +650,8 @@ def locate(report: dict[str, Any], repo: Path, index: RepoIndex | None = None,
             result = _locate_element(issue, target, idx, reach)
         if target is not None and issue["rule"] in COLOR_RULES:
             _attach_css(result, issue, target, idx, reach)
+            if result["status"] != "found":
+                result = _css_only(result)
         cache[key] = result
         issue["source"] = deepcopy(result)
 

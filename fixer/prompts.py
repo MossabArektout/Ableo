@@ -68,7 +68,8 @@ strategy given for the rule.
 3. Edit with the text editor's str_replace command (old_str copied exactly from the view, \
 without line numbers, unique in the file). Edits go to a working copy that is verified before \
 anyone merges it. Create a new file only if the fix really needs one.
-4. When you are done, reply with one short sentence saying what you changed and why.
+4. When you are done, reply with one short sentence saying what you changed and why. \
+Do not mention testing, scanning or verifying: another step does that after you.
 
 Rules for good fixes:
 - Change only what the issue needs. Keep the code style, quotes, indentation and formatting. \

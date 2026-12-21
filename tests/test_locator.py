@@ -82,6 +82,60 @@ class CssTests(unittest.TestCase):
         fg, bg = axe_colors("contrast of 2.3 (foreground color: #aaaaaa, background color: #ffffff, ...)")
         self.assertEqual((fg, bg), ("#aaaaaa", "#ffffff"))
 
+    def test_oklch_colors(self):  # Tailwind v4 pink-500 / pink-600
+        self.assertEqual(colors_in("oklch(0.656 0.241 354.308)"), {"#f6339a"})
+        self.assertEqual(colors_in("oklch(59.2% 0.249 0.584)"), {"#e60076"})
+
+    def test_tailwind_theme_variables_are_read(self):
+        rules = parse_css("@import 'tailwindcss';\n@theme {\n  --color-primary-500: oklch(0.656 0.241 354.308);\n}\n"
+                          ".prose a {\n  color: var(--color-primary-500);\n}\n", "t.css")
+        theme = next(r for r in rules if r.selector.startswith("@theme"))
+        self.assertEqual((theme.decls[0].prop, theme.decls[0].line), ("--color-primary-500", 3))
+        self.assertIn(".prose a", {r.selector for r in rules})  # not nested under @theme
+
+
+class ContentColorTests(unittest.TestCase):
+    """Color issues on Markdown/CMS content: the element is not in the code, the CSS rule is."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        root = Path(cls.tmp.name)
+        (root / "css").mkdir()
+        (root / "css" / "site.css").write_text(
+            "@theme {\n  --color-primary-500: oklch(0.656 0.241 354.308);\n}\n"
+            ".prose a {\n  color: var(--color-primary-500);\n}\n"
+            ".token.comment {\n  color: #637777;\n}\n"
+            "a {\n  color: #123456;\n}\n", encoding="utf-8")
+        (root / "Header.tsx").write_text(
+            'export function Header() {\n  return <nav><a href="/">Home</a></nav>\n}\n', encoding="utf-8")
+        report = {"issues": [
+            _issue(1, "color-contrast", '<a href="#line-numbers">Line numbers</a>', "/blog/x",
+                   "foreground color: #f6339a, background color: #ffffff"),
+            _issue(2, "color-contrast", '<span class="token comment"># or</span>', "/blog/x",
+                   "foreground color: #637777, background color: #f8f8f8"),
+            _issue(3, "color-contrast", '<em>quote</em>', "/blog/x",
+                   "foreground color: #999999, background color: #ffffff"),
+        ]}
+        cls.src = {i["id"]: i["source"] for i in locate(report, root)["issues"]}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_link_color_from_a_variable_points_at_the_css_rule(self):
+        s = self.src["i1"]
+        self.assertEqual((s["status"], s["file"], s["line"]), ("found", "css/site.css", 5))
+        self.assertTrue(s["css_only"])
+        self.assertEqual(s["confidence"], "low")  # only the tag matches the selector
+
+    def test_class_and_color_match_is_medium(self):
+        s = self.src["i2"]
+        self.assertEqual((s["status"], s["file"], s["line"], s["confidence"]), ("found", "css/site.css", 8, "medium"))
+
+    def test_no_rule_with_that_color_stays_not_found(self):
+        self.assertEqual(self.src["i3"]["status"], "not_found")
+
 
 class RouteTests(unittest.TestCase):
     def test_app_router_groups_and_dynamic(self):
