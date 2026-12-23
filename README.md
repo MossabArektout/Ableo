@@ -2,274 +2,185 @@
 
 [![tests](https://github.com/MossabArektout/Ableo/actions/workflows/tests.yml/badge.svg)](https://github.com/MossabArektout/Ableo/actions/workflows/tests.yml)
 
-An AI agent that finds and fixes accessibility issues in websites, then opens a pull request.
+Ableo is an AI agent that helps web agencies make their clients' sites accessible. Give it a GitHub repo: it finds the accessibility issues, fixes them in the source code, checks that each fix really works, and opens a pull request.
 
-- **Scan:** Playwright + axe-core check the site's preview URL.
-- **Fix:** Claude reads the code and writes the fixes.
-- **Verify:** scan again, run tests, compare screenshots (max 2 retries).
-- **Report:** open a GitHub PR with a log of each verified fix.
+## Demo
 
-**For:** small EU web agencies (European Accessibility Act). Works on Next.js, Nuxt, React and Vue (Vite, Create React App, Vue CLI) and plain HTML sites.
-**Goal:** small version on CV by ~10 Jan 2027, launch 3 Feb 2027.
+A [real pull request](https://github.com/MossabArektout/tailwind-nextjs-starter-blog/pull/1), opened by Ableo's GitHub App on a fork of an open-source Next.js blog:
 
-## Scanner
+![Pull request opened by ableo-dev, with a table of what was fixed, rejected, and left for a human](docs/pull-request.png)
 
-Opens pages in Chromium (Playwright), runs [axe-core](https://github.com/dequelabs/axe-core) 4.14.1 (bundled in `scanner/vendor/`), and saves a JSON report.
+One of its two changes is a single line of CSS that fixes 32 issues:
 
-```powershell
-python -m scanner http://localhost:3000 http://localhost:3000/contact
-python -m scanner http://localhost:3000 --crawl --max-pages 200
-python -m scanner https://site.com/docs/ --crawl --include-path /docs/ --exclude-path /logout
-python -m scanner --urls-file urls.txt --tags wcag2a,wcag2aa,wcag21aa --fail-on serious
-python -m scanner --help
+```diff
+ .token.comment,
+ .token.prolog,
+ .token.cdata {
+-  color: rgb(99, 119, 119);
++  color: rgb(165, 185, 185);
 ```
 
-- **Crawl:** follows same-site links, with `--max-pages`, `--include-path` and `--exclude-path` limits.
-- **Fast:** checks several pages at once (`--concurrency`, default 4).
-- **Reliable:** retries pages that fail to load; a broken page is logged, not fatal; works on sites with a strict CSP; checks inside iframes and shadow DOM.
-- **Merged:** the same bug on many pages (e.g. in the header) is one issue with a list of `pages` and per-page `locations`.
-- **Stable ids:** an issue gets the same `id` on every scan, so you can tell if it is gone after a fix.
+## The problem
 
-Report (`results/scan.json`): `summary` (counts by impact and rule), `pages` (status per page), `issues` (rule, impact, WCAG criteria, html, selector, pages, help link).
+Since June 2025, the European Accessibility Act requires many websites sold or used in the EU, such as online shops, to be accessible. Small agencies often have dozens of client sites and no accessibility specialist.
 
-Tests: `python -m unittest discover -s tests -t .` (the integration test needs the test site running on localhost:3000).
+Scanners like [axe-core](https://github.com/dequelabs/axe-core) find many issues, but they report the HTML in the browser, not the file to change. Someone still has to find the right component, write the fix, and check that nothing else broke. Ableo does those steps and leaves the final decision to a person, in a normal pull request.
 
-## What Ableo fixes
+## Results
 
-Ableo has a decision for **all 100 axe-core rules** (axe 4.14.1). The full list, with the fix strategy for each rule, is in [`fixer/rules.json`](fixer/rules.json).
+First real run, on that blog (30 pages, Claude Sonnet 5.5, budget of $1):
 
-**The rule: fix everything the AI can fix. Flag only what it truly cannot.**
-
-| Decision | Rules | What happens in the PR |
-|---|---|---|
-| **Fix** | 71 | Fixed, verified by re-scanning. |
-| **Fix + visual check** | 25 | Fixed and verified, but the fix changes how the page looks (colors, headings, layout), so the PR asks for a quick look. |
-| **Flag** | 4 | Not fixed. Listed with the reason. |
-
-### Fix, by family (built in this order)
-
-1. **Name**: give elements an accessible name or text alternative. `image-alt`, `input-image-alt`, `svg-img-alt`, `role-img-alt`, `area-alt`, `object-alt`, `image-redundant-alt`, `button-name`, `input-button-name`, `link-name`, `summary-name`, `frame-title`, `frame-title-unique`, `aria-command-name`, `aria-input-field-name`, `aria-toggle-field-name`, `aria-meter-name`, `aria-progressbar-name`, `aria-tooltip-name`, `aria-treeitem-name`, `aria-dialog-name`, `aria-tab-name`, `label-content-name-mismatch`
-2. **Forms**: `label`, `select-name`, `form-field-multiple-labels`, `label-title-only`*, `autocomplete-valid`
-3. **Page**: `html-has-lang`, `html-lang-valid`, `html-xml-lang-mismatch`, `valid-lang`, `document-title`, `bypass`, `skip-link`, `duplicate-id-aria`, `meta-viewport`*, `meta-viewport-large`*, `meta-refresh`*, `meta-refresh-no-exceptions`*
-4. **ARIA**: `aria-allowed-attr`, `aria-allowed-role`, `aria-braille-equivalent`, `aria-conditional-attr`, `aria-deprecated-role`, `aria-hidden-body`, `aria-hidden-focus`*, `aria-prohibited-attr`, `aria-required-attr`, `aria-required-children`, `aria-required-parent`, `aria-roles`, `aria-text`, `aria-valid-attr`, `aria-valid-attr-value`, `presentation-role-conflict`, `nested-interactive`*, `focus-order-semantics`, `frame-focusable-content`, `scrollable-region-focusable`, `tabindex`*, `accesskeys`
-5. **Structure**: `empty-heading`*, `heading-order`*, `page-has-heading-one`*, `p-as-heading`*, `region`*, `landmark-one-main`*, `landmark-no-duplicate-main`*, `landmark-no-duplicate-banner`*, `landmark-no-duplicate-contentinfo`*, `landmark-banner-is-top-level`*, `landmark-contentinfo-is-top-level`*, `landmark-main-is-top-level`*, `landmark-unique`, `list`, `listitem`, `definition-list`, `dlitem`, `empty-table-header`, `scope-attr-valid`, `table-duplicate-name`, `table-fake-caption`, `td-has-header`, `td-headers-attr`, `th-has-data-cells`, `identical-links-same-purpose`
-6. **Visual**: `color-contrast`*, `color-contrast-enhanced`*, `link-in-text-block`*, `target-size`*, `css-orientation-lock`*, `avoid-inline-spacing`, `blink`, `marquee`
-7. **Media**: `no-autoplay-audio`
-
-\* = fix + visual check
-
-### Flag (the AI truly cannot fix these)
-
-| Rule | Why |
+| | |
 |---|---|
-| `video-caption` | Captions must come from what is said in the video. The AI can't hear it. |
-| `server-side-image-map` | The click areas live on the server, not in the page code. |
-| `frame-tested` | Not a page bug: axe couldn't run inside a cross-origin frame. |
-| `hidden-content` | Not a bug: hidden content axe couldn't check. Needs a manual test. |
+| Issues found | 232 |
+| Linked to a source line | 230 (17 places in the code) |
+| **Fixed and verified** | **33, with 2 changes** |
+| Not in the PR: rejected by the Reviewer agent | 197, from 3 changes |
+| Left for a human | 2 |
+| Claude cost | $0.98 |
 
-### When a fixable rule is still flagged
+The budget ran out before the 3 rejected changes could be redone and approved, so most issues are still open. I prefer that to a pull request with weak fixes.
 
-Some single issues get flagged even when their rule is fixable:
+"Verified" means that the project builds, the issue is gone in a new scan, and no new issue appeared.
 
-- **The code isn't in the repo**: third-party widgets (chat, cookie banners, embeds), CMS content, files in `node_modules`.
-- **The fix didn't verify**: still failing, a new issue appeared, or the build broke, after 2 retries. The PR says what was tried.
+This is one repo, not a benchmark. To try the same kind of run on your own fork, without opening a PR:
 
-## Locator
-
-Maps each scanner issue to the source file and line that made it, so the fixer knows where to edit.
-
-```powershell
-python -m locator results/scan.json --repo test-site        # saves results/located.json
+```bash
+python -m pipeline you/your-fork --model claude-sonnet-5-5 --max-cost 1 --dry-run
 ```
 
-- **Fingerprint matching:** reads axe's HTML (tag, classes, attributes, text) and scores every JSX/HTML element in the repo. Rare clues count more than common ones (a class used once beats `flex` used 900 times).
-- **Uses the page:** maps the URL to the files that render it, follows imports (incl. `@/` aliases) and looks in those files first. See [Frameworks](#frameworks).
-- **Real-app patterns:** shared components (points at the usage, e.g. `<Button className="close-btn">`, and keeps the definition), `next/image` and `next/link`, CSS modules, Tailwind, the viewport setting, page metadata.
-- **Color bugs:** also finds the CSS line that sets the failing color (CSS, SCSS nesting, CSS variables), or the utility class on the element.
-- **Honest:** every match has a confidence (high, medium, low, none) and its reasons. If nothing specific matches (third-party widget, CMS content), it says "not found" instead of guessing.
-- **Grouped:** `locations` lists each source line once, e.g. 3 product cards = 1 line to fix.
-- **Scale:** tested on a generated repo with 3,000 files and 123,000 elements: 3 s to index, a few ms per issue with a unique clue.
+## How it works
 
-## Fixer
+![GitHub repo, build in Docker, scan, locate, plan and fix, review, verify, pull request. Fixes rejected by the review or failed by the verification go back to plan and fix.](docs/how-it-works.png)
 
-Claude fixes each located issue using tools. One conversation per source line (3 product cards = 1 fix).
+1. **Scan:** opens each page in Chromium and runs axe-core.
+2. **Locate:** matches the HTML of each issue to the line that produced it. No AI here.
+3. **Fix:** an Orchestrator groups related issues, then several Fixers work in parallel.
+4. **Review:** another agent rejects fixes that pass the scanner but are bad, such as useless alt text.
+5. **Verify:** normal code decides, not the AI. Failed fixes go back to Claude, at most twice.
+6. **Report:** opens a PR with the reason, the proof and the diff of each fix.
 
-```powershell
-python -m fixer results/located.json --repo test-site --dry-run          # see the plan and the exact prompt, no API call
-python -m fixer results/located.json --repo test-site --family name      # fix one family
-python -m fixer results/located.json --repo test-site --limit 3          # try it cheaply
+The steps are a LangGraph graph. With the backend, its state is saved in Postgres after each step, so a failed run can resume without paying for the same Claude work again.
+
+It supports Next.js, Nuxt, React and Vue (Vite, Create React App, Vue CLI) and plain HTML.
+
+## Quickstart
+
+You need Python 3.12 and Git. Docker is needed for the full pipeline.
+
+```bash
+git clone https://github.com/MossabArektout/Ableo.git
+cd Ableo
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+playwright install chromium      # Linux: add --with-deps
 ```
 
-- **Tools Claude can call:** Anthropic's predefined **text editor** tool (`view`, `str_replace`, `insert`, `create`), plus two Ableo tools: `search_code` and `flag_issue` (only when the code truly can't fix it). Predefined tools are used wherever one fits, because Claude is trained on them.
-- **Safe:** tools only read source files inside the repo (never `.env` or keys) and write to an in-memory copy. **The repo is never changed**; the output is a diff.
-- **Input per task:** the issue, its location and confidence from the locator, and the fix strategy from `fixer/rules.json`.
-- **Output** (`results/fixes/`): `fixes.json` (status per location: fixed / flagged / failed, summary, tool calls, tokens, cost), one `.patch` per fix, and `all.patch`.
-- **Model:** Claude Opus 5.5 (`--model`), effort `medium` (`--effort`), max 12 turns per location, prompt caching for the system prompt and tools, and server-side fallback if a request is declined (`--no-fallbacks` to turn it off).
-- **Budget:** `python -m pipeline ... --max-cost 2` stops calling Claude once the run has spent $2 (default $5, `0` = no limit). One budget is shared by the Orchestrator, Fixers, Reviewer and retries (`fixer/budget.py`). Locations left when it runs out are marked failed ("budget reached"); the fixes made before still go to the PR.
-- **Credentials:** `ant auth login`, or `ANTHROPIC_API_KEY=...` in `.env`.
+### Try it for free (no API key)
 
-## Verifier
+Serve the small example site:
 
-Checks every fix before it can go in a PR. Plain code judges; Claude only retries.
-
-```powershell
-python -m verifier results/fixes/fixes.json --repo test-site              # verify, retry failures with Claude
-python -m verifier results/fixes/fixes.json --repo test-site --no-retry   # only judge, no Claude calls
+```bash
+python -m http.server 8080 -d tests/fixtures/frameworks/html_site
 ```
 
-A fix is **verified** only if: the build passes, its issue is gone, and no new issue appeared.
+In a second terminal, with the same environment activated, scan it and find the source lines:
 
-1. Copies the project to a temp sandbox (your repo is never changed), builds and scans it: the baseline.
-2. Applies all fixes together: one build + scan. If all pass, done.
-3. Otherwise checks the failing fixes one by one. A failed fix goes back to Claude with its diff and the reason (build error, issue still there, new issue): max 2 retries, then **failed + reason**.
-4. If fixes pass alone but clash together, adds them one at a time. The fix that breaks the set goes back to Claude, with the other fixes already in the files; if it still fails: **failed + "together with the fixes at ..."**.
-
-Output: `results/verified.json` (status, reason and every attempt per fix) and `results/verified.patch` (only verified fixes).
-Build and start commands come from `package.json`; override with `--build` / `--start "... {port}"`.
-
-## Reporter and one command
-
-Repo in, pull request out:
-
-```powershell
-python -m pipeline https://github.com/you/your-app                       # clone, scan, locate, fix, verify, PR
-python -m pipeline you/your-app --family name --limit 5                  # try it small
-python -m pipeline you/your-app --dry-run                                # everything except the PR (see results/<repo>/pr.md)
-python -m pipeline you/your-app --env-file work/app.env                  # settings the build needs (public keys)
-python -m pipeline you/your-app --fixes my-fixes.json                    # skip Claude, use existing fixes
+```bash
+python -m scanner http://localhost:8080 --crawl
+python -m locator results/scan.json --repo tests/fixtures/frameworks/html_site
 ```
 
-The reporter makes a new `ableo/a11y-...` branch from the default branch, commits only the verified fixes,
-pushes, and opens a PR with one section per fix (problem, fix, proof, diff), plus "needs a human" and "not fixed".
+It finds 10 issues and links them to 5 lines:
 
-**Safety:** only repos owned by the token's user, with push access. Never pushes to the default branch,
-never force-pushes. The token (`GITHUB_TOKEN` in `.env`) is used per command and never saved in the clone.
-Clones live in `work/` (gitignored).
-
-**GitHub App login** (`reporter/app_auth.py`): with `GITHUB_APP_ID` and `GITHUB_APP_KEY_PATH` in `.env`, `installation_token(id, repo)`
-gets a 1-hour token for one repo of one customer. Keep the `.pem` key outside the project.
-`python -m pipeline you/app --installation <id>` then clones and opens the PR as the App's bot instead of you.
-`python -m api.installations` copies the installations into Postgres; the API links each run to its owner's
-installation, and refuses a real run (not `dry_run`) when the App is not installed.
-
-**Webhook** (`api/webhooks.py`): GitHub calls `POST /webhooks/github` when the App is installed, suspended or
-uninstalled. Messages must be signed with `GITHUB_WEBHOOK_SECRET` (`.env`). On your PC, forward them with
-`npx smee-client -u https://smee.io/<channel> -t http://127.0.0.1:8000/webhooks/github`.
-
-## Reviewer
-
-A second Claude agent judges each fix before it is verified: the Verifier checks that a fix **works**,
-the Reviewer checks that it is **good** (true, useful names and alt text; no hiding things from axe;
-minimal; follows the project's patterns).
-
-```powershell
-python -m reviewer results/fixes/fixes.json --repo test-site --dry-run   # see its prompt
-python -m reviewer results/fixes/fixes.json --repo test-site             # -> results/fixes/reviewed.json
+```
+  low     image-alt              about.html:8
+  high    color-contrast         about.html:9   css css/site.css:1
+  medium  html-has-lang          index.html:2
+  ...
+Located 10/10 issues -> 5 source line(s) to fix
 ```
 
-- **Tools:** Anthropic's text editor in **read-only** mode (`view` only, enforced in code), `search_code`,
-  and `submit_review` (approve / reject + reason + suggestion). It sees the files with the fix applied.
-- **Rejected fix:** goes back to the Fixer with the reason and suggestion, max 2 rounds. Still rejected: not in the PR.
-- The Verifier's retries are reviewed too. The PR shows the verdict for each fix.
-- In the pipeline it is step 6/8; skip it with `--no-review`.
+### Run the full pipeline
 
-## Orchestrator
+Start Docker, copy `.env.example` to `.env`, and add your keys. This calls Claude, so it costs money: `--max-cost` sets the limit in dollars.
 
-Plans the work, then runs several fixers at the same time. It replaces `python -m fixer` in the pipeline.
-
-```powershell
-python -m orchestrator results/located.json --repo test-site --dry-run      # lanes + Claude's planning prompt
-python -m orchestrator results/located.json --repo test-site                # Claude plans, fixers run in parallel
-python -m orchestrator results/located.json --repo test-site --no-ai-plan   # simple plan, still parallel
+```bash
+python -m pipeline you/your-app --max-cost 1 --dry-run   # writes the PR text, pushes nothing
+python -m pipeline you/your-app --max-cost 1             # opens the pull request
 ```
 
-1. **Claude plans** (`submit_plan`): groups tasks with one root cause or one feature (e.g. all fields of a form),
-   orders them (shared components first), and may skip a task only if no code change can fix it.
-   It can view and search the code, read-only.
-2. **Code checks the plan:** every task exactly once, unknown ids dropped, missing ones added, groups capped at 8.
-   If planning fails, the simple plan (one group per location) is used.
-3. **Lanes:** groups that touch the same file share a lane, so two fixers never edit one file at the same time.
-4. **Parallel:** lanes run at the same time (`--workers 4`); inside a lane, groups run in order.
+### Use it from Claude Code (MCP)
 
-The Reviewer also reviews in parallel (`--workers`).
+Ableo is also an MCP server with three tools: `scan`, `locate` and `verify`. Your own AI assistant edits the code, so no API key is needed.
 
-## Sandbox (safety)
-
-A stranger's repo runs its own code during `install` and `build`. Ableo keeps that code away from your computer and your keys (`verifier/sandbox.py`):
-
-- **Docker (default, `--sandbox docker`):** install, build and start run in a `node:22` container that only sees the project folder. Limits: 4 GB memory, 2 CPUs, 1024 processes, no Linux capabilities, no root, no new privileges. The site is published on `127.0.0.1` only. `node_modules` lives in a Docker volume (`ableo-nm-...`), so Linux packages never mix with the host's, and the verifier's copies reuse it.
-- **No secrets:** `ANTHROPIC_API_KEY`, `GITHUB_TOKEN` and the rest of your environment never reach the repo's commands. A container gets only the `--env-file` settings (by name, so values are not in the process list); a local run gets a short allowlist (`PATH`, `TEMP`...). Only Ableo's own Python talks to Claude and GitHub.
-- **Local (`--sandbox local`):** for repos you trust, e.g. the test site. Still no secrets.
-
-Needs Docker Desktop running. Real container test: `$env:ABLEO_DOCKER_TEST=1; python -m unittest tests.test_sandbox`.
-
-## Frameworks
-
-`locator/frameworks.py` detects the kind of project from `package.json` and maps a page URL to its files:
-
-| Kind | Page URL -> file | Build and serve |
-|---|---|---|
-| Next.js | `app/` and `pages/` routers (route groups, `[id]`, catch-all) | `next build` + `next start` |
-| Nuxt | `pages/*.vue` + `app.vue` + `layouts/default.vue`; auto-imported `components/` | `nuxt build` + `node .output/server/index.mjs` |
-| React (Vite, CRA) | React Router table: `<Route path element={<X/>}>` or `{ path, element / Component / lazy }` | build, then Ableo serves `dist/` (`build/` for CRA) |
-| Vue (Vite, Vue CLI) | Vue Router table: `{ path, component: X }` or `() => import("./X.vue")` | build, then Ableo serves `dist/` |
-| Plain HTML | `/about` -> `about.html` or `about/index.html` (root, `public/`, `src/`, `docs/`...) | no build; Ableo serves the files |
-
-- **Single-page apps:** the app shell (`index.html`, `main.*`, `App`) renders every page, but each page only "imports" its own route component, so the same markup on two pages maps to the right file.
-- **Static serving:** built single-page apps and HTML sites are only files, so Ableo serves them itself on 127.0.0.1 (pretty URLs, single-page fallback to `index.html`): no repo code runs while scanning.
-- **Vue templates:** `:alt="x"` / `v-bind:` are dynamic values, `@click` / `v-if` / slots are ignored, `<base-button>` = `BaseButton`, and a parent's `class` lands on a component's root (the fix goes to the usage, like React's `className`).
-- **Fixer:** the prompt tells Claude to write in the file's own syntax (JSX, Vue template, HTML) and where each framework keeps the page title.
-- Tests: `tests/test_frameworks.py` with a small project per kind in `tests/fixtures/frameworks/`. Real builds: `$env:ABLEO_DOCKER_TEST=1; python -m unittest tests.test_frameworks`.
-
-## Settings (.ableo.yml)
-
-A customer can put an `.ableo.yml` at the root of their repo (`fixer/config.py`):
-
-```yaml
-rules:
-  ignore: [color-contrast]        # never fix these (axe rule ids or families: name, forms, page, aria, structure, visual, media)
-  only: [name, forms]             # optional: fix only these
-paths:
-  ignore: ["legacy/**", "*.min.js"]   # never point at or edit these files
-pages:
-  include: ["/", "/pricing"]      # start the scan here and stay under these paths
-  exclude: ["/admin"]
-  max: 30
-max_cost: 3                       # USD of Claude per run
-build:
-  command: npm run build:web      # for unusual projects; still runs in the sandbox
-  start: static:apps/web/dist     # a command, or static:<folder> to serve built files
+```bash
+claude mcp add ableo -- /path/to/Ableo/.venv/bin/python /path/to/Ableo/mcp_server
 ```
 
-- **Applied once, in the locator:** skipped issues move to `ignored` in `located.json` with the reason, so the fixer, reviewer and verifier never see them. The PR shows how many were skipped.
-- **Ignored paths are read-only for Claude:** it can view them for context but every edit is refused.
-- **It can only narrow:** the file comes from a repo we don't control, so `max_cost` and `pages.max` can lower our limits but never raise them, the sandbox mode is not a setting, and `static:` folders must be inside the repo.
-- **Mistakes are errors:** an unknown setting or rule name stops the run with a clear message, instead of being silently ignored. Read with `yaml.safe_load` (data only, never code).
+On Windows, use `.venv\Scripts\python.exe`. Then start your site and ask: "Use Ableo to fix the accessibility issues on http://localhost:3000".
 
-## MCP server
+## Configuration
 
-`mcp_server/` lets AI apps (Claude Code, Cursor...) use Ableo on a site running on your PC. Three read-only tools:
-`scan` (what is wrong), `locate` (which file and line, and how to fix it), `verify` (scan again and compare).
-The app's own AI edits the code, so Ableo makes no Claude call.
+| Variable | Needed for |
+|---|---|
+| `ANTHROPIC_API_KEY` | writing and reviewing fixes |
+| `GITHUB_TOKEN` | opening pull requests on your own repos |
+| `GITHUB_APP_ID`, `GITHUB_APP_KEY_PATH` | working as a GitHub App |
+| `GITHUB_WEBHOOK_SECRET` | receiving GitHub's webhooks |
 
-```powershell
-claude mcp add ableo -- C:\path\to\ableo\.venv\Scripts\python.exe C:\path\to\ableo\mcp_server
+A repo can also have an `.ableo.yml` file to ignore rules, files or pages, or to lower the budget. See the [reference](docs/reference.md#settings-ableoyml).
+
+## Tests and CI
+
+```bash
+docker compose up -d                          # Postgres and Redis
+python -m unittest discover -s tests -t .
 ```
 
-Then, in your project, start your site and ask: "Use Ableo to fix the accessibility issues on http://localhost:3000".
+There are 216 tests, and none of them calls Claude. GitHub Actions runs them on Linux on every push and pull request. There, 16 are skipped: they need a local test site or real Docker builds. Nothing is deployed automatically.
 
-## Backend (API + worker)
+## Project structure
 
-```powershell
-docker compose up -d                                   # Postgres (127.0.0.1:5433) + Redis (127.0.0.1:6379)
-.venv\Scripts\python -m uvicorn api.app:app --reload   # the API: http://127.0.0.1:8000/docs
-.venv\Scripts\arq api.worker.WorkerSettings            # a worker (start more for more runs at once)
+```
+scanner/        opens pages and runs axe-core
+locator/        from an issue to its file and line
+orchestrator/   plans the work and runs fixers in parallel
+fixer/          the agent that writes fixes, its rules and its budget
+reviewer/       the agent that judges fixes
+verifier/       Docker sandbox, rebuild and rescan
+reporter/       branch, commit, pull request, GitHub App login
+pipeline/       all the steps in one command (LangGraph)
+api/            FastAPI, job queue, worker, GitHub webhook
+mcp_server/     Ableo as tools for AI assistants
+tests/          tests and small example projects
+docs/           technical reference
 ```
 
-- **API** (`api/app.py`): `POST /runs {"repo": "owner/name", "dry_run": true}` saves the run in Postgres, puts it in the Redis queue and answers 202 at once. `GET /runs`, `GET /runs/{id}` show the status: queued → running → done / failed.
-- **Worker** (`api/worker.py`): takes runs from the queue and runs the pipeline **in its own process** (own Claude budget, own log, can be stopped completely). Each run keeps `data/runs/<id>/` (`pipeline.log`, `results/`, `summary.json`); the clone and its Docker volume are deleted at the end.
-- **Results** (`api/results.py`): `GET /runs/{id}/results` (pages, issues found / located / ignored, fixes, verification, how many issues ended in each outcome), `/issues` (each issue with its file, line and outcome: fixed, fix_failed, needs_human, not_located, ignored, open; `?outcome=` filter and paging), `/log` (end of the pipeline log), `/pr` (the PR text, also for dry runs). They work on partial results while a run is going.
-- **Safe by default:** a run is never done twice (atomic `queued → running`), never retried automatically (a retry could open a second PR), stopped after 30 minutes (containers included), and marked failed with the reason when something goes wrong.
-- **Resume** (LangGraph, `pipeline/graph.py`): the pipeline's steps are the nodes of a graph (`prepare → install → scan → locate → fix → review → verify → report`; `fix → verify` directly with `--no-review`). The worker saves a checkpoint in Postgres after each step (thread = run id). `POST /runs/{id}/resume` puts a failed run back in the queue: it goes on after its last finished step, so the clone, scan and Claude fixes already paid for are kept, and its budget is what is left. A step that failed halfway runs again from its start. A failed run keeps its clone and packages for this; a done run deletes them.
-- **See the graph:** `python -m pipeline.graph` prints it as a Mermaid diagram. Or open it in LangGraph Studio: `docker compose --profile studio up studio`, then https://smith.langchain.com/studio/?baseUrl=http://127.0.0.1:2024 (Studio's server runs in Docker: Windows Smart App Control blocks it here).
-- `ABLEO_FAKE_JOB=1` makes the worker do a 3-second fake run (try the queue without Docker or Claude). `ABLEO_RUN_MAX_COST` sets the Claude budget per run (default $5).
+## Decisions
+
+- **Code finds the source line, not the AI.** It's fast and free, and it gives a confidence level. The downside is one more part to maintain for each framework.
+- **A scan decides if a fix works, not the AI.** A model can be wrong about its own work. The downside is time: every check needs a build and a new scan.
+- **A second agent reviews every fix.** A fix can satisfy the scanner and still be useless to people. In the first run, reviewing cost more ($0.55) than fixing ($0.43), which I want to reduce.
+- **Repos build inside Docker.** Installing a project runs its code, so it never sees API keys or the rest of the computer. The downside is that Docker is required.
+- **A strict budget for each run.** Costs stay predictable, but a run can stop before everything is fixed.
+
+## Backend
+
+A FastAPI service accepts runs, a Redis queue passes them to workers, and Postgres stores their status, cost and errors. Each run keeps its full log, and the API shows the outcome of every issue.
+
+It runs locally and isn't deployed yet. The API has no login, so don't put it online as it is. Commands are in the [reference](docs/reference.md#backend-api--worker).
+
+## Limitations
+
+- **Automated checks find only part of accessibility problems.** A clean scan doesn't mean that a site meets the law. People still need to test with a keyboard and a screen reader.
+- **Tested on one real project so far**, plus small example projects.
+- **It only fixes what is in the repo**, not third-party widgets or content stored in a CMS.
+- **Color and layout fixes need a human eye.** The PR marks them.
+
+## Next
+
+1. Test on four more open-source projects
+2. Review only the risky fixes, to lower the cost
+3. A web dashboard with login
