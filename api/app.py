@@ -8,6 +8,7 @@
 17.3: each new run goes into the Redis queue; the worker (api/worker.py) picks it up.
 17.5: what a run found and did: /results, /issues, /log, /pr (read from data/runs/<id>/).
 16.4: each run is linked to the GitHub App installation of the repo's owner.
+17.7: POST /webhooks/github: GitHub says who installed or uninstalled the App (api/webhooks.py).
 17.6: POST /runs/{id}/resume: a failed run goes on after its last finished step (LangGraph checkpoints).
 """
 
@@ -26,7 +27,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from reporter.github import ReportError, parse_repo
 
-from . import db, results
+from . import db, results, webhooks
 from .worker import redis_settings, run_dirs
 
 
@@ -43,6 +44,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Ableo API", version="0.2.0", lifespan=lifespan,
               description="Find and fix accessibility issues in a GitHub repo, then open a pull request.")
+app.include_router(webhooks.router)
 
 
 # ---------------------------------------------------------------- data shapes (Pydantic)

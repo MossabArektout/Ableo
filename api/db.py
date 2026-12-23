@@ -60,13 +60,19 @@ def list_runs(pool: ConnectionPool, limit: int = 50) -> list[dict]:
 # ---------------------------------------------------------------- GitHub App installations (16.4)
 
 
-def save_installation(pool: ConnectionPool, id: int, account: str, account_type: str, status: str = "active") -> None:
-    """Add it, or update it if we know it already (renamed account, suspended...)."""
+def save_installation(pool: ConnectionPool, id: int, account: str, account_type: str, status: str = "active",
+                      *, revive: bool = True) -> None:
+    """Add it, or update it if we know it already (renamed account, suspended...).
+
+    revive=False (webhook): "removed" is final. Messages can come late or twice, and an old "created"
+    must not bring back a customer who left. A new install always has a new id.
+    """
     with pool.connection() as conn:
         conn.execute(
             "INSERT INTO installations (id, account, account_type, status) VALUES (%s, %s, %s, %s) "
             "ON CONFLICT (id) DO UPDATE SET account = EXCLUDED.account, account_type = EXCLUDED.account_type, "
-            "status = EXCLUDED.status, updated_at = now()", (id, account, account_type, status))
+            "status = EXCLUDED.status, updated_at = now() WHERE %s OR installations.status <> 'removed'",
+            (id, account, account_type, status, revive))
 
 
 def remove_missing_installations(pool: ConnectionPool, known_ids: list[int]) -> int:

@@ -150,6 +150,10 @@ gets a 1-hour token for one repo of one customer. Keep the `.pem` key outside th
 `python -m api.installations` copies the installations into Postgres; the API links each run to its owner's
 installation, and refuses a real run (not `dry_run`) when the App is not installed.
 
+**Webhook** (`api/webhooks.py`): GitHub calls `POST /webhooks/github` when the App is installed, suspended or
+uninstalled. Messages must be signed with `GITHUB_WEBHOOK_SECRET` (`.env`). On your PC, forward them with
+`npx smee-client -u https://smee.io/<channel> -t http://127.0.0.1:8000/webhooks/github`.
+
 ## Reviewer
 
 A second Claude agent judges each fix before it is verified: the Verifier checks that a fix **works**,

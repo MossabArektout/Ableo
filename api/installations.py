@@ -3,8 +3,8 @@
     python -m api.installations
 
 GitHub is the source of truth: new installations are added, changed ones updated, and the ones
-GitHub does not list any more are marked "removed". Until the webhook (17.7) does this live,
-run it after somebody installs or uninstalls the App.
+GitHub does not list any more are marked "removed". The webhook (api/webhooks.py)
+does this live; run this command if messages were lost, e.g. while the API was down.
 """
 
 from __future__ import annotations

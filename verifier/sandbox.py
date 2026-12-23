@@ -45,7 +45,7 @@ ALLOWED_ENV = {
 }
 # Our own secrets: never passed to a build, even if someone puts them in the --env-file.
 SECRET_ENV = {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN", "GH_TOKEN",
-              "GITHUB_APP_ID", "GITHUB_APP_KEY_PATH"}
+              "GITHUB_APP_ID", "GITHUB_APP_KEY_PATH", "GITHUB_WEBHOOK_SECRET"}
 FIXED_ENV = {"NEXT_TELEMETRY_DISABLED": "1", "CI": "1", "NO_COLOR": "1", "FORCE_COLOR": "0",
              "COREPACK_ENABLE_DOWNLOAD_PROMPT": "0", "npm_config_update_notifier": "false"}
 
