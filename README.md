@@ -244,6 +244,18 @@ build:
 - **It can only narrow:** the file comes from a repo we don't control, so `max_cost` and `pages.max` can lower our limits but never raise them, the sandbox mode is not a setting, and `static:` folders must be inside the repo.
 - **Mistakes are errors:** an unknown setting or rule name stops the run with a clear message, instead of being silently ignored. Read with `yaml.safe_load` (data only, never code).
 
+## MCP server
+
+`mcp_server/` lets AI apps (Claude Code, Cursor...) use Ableo on a site running on your PC. Three read-only tools:
+`scan` (what is wrong), `locate` (which file and line, and how to fix it), `verify` (scan again and compare).
+The app's own AI edits the code, so Ableo makes no Claude call.
+
+```powershell
+claude mcp add ableo -- C:\path\to\ableo\.venv\Scripts\python.exe C:\path\to\ableo\mcp_server
+```
+
+Then, in your project, start your site and ask: "Use Ableo to fix the accessibility issues on http://localhost:3000".
+
 ## Backend (API + worker)
 
 ```powershell
