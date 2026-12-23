@@ -19,7 +19,6 @@ Objects like the Docker sandbox are rebuilt inside each node from that data.
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -67,9 +66,11 @@ def prepare(state: RunState) -> dict:
     owner, name = parse_repo(o["repo"])
     if o.get("source") and not o.get("dry_run"):
         raise StepFailed("--source is for development: use it with --dry-run")
-    gh = _github(owner, name) if not o.get("dry_run") else None  # safety rules before any heavy work
+    installation = o.get("installation")
+    # Safety rules before any heavy work. As the App, a dry run logs in too: the repo may be private.
+    gh = _github(owner, name, installation) if not o.get("dry_run") or (installation and not o.get("source")) else None
     if gh:
-        print(f"GitHub: {gh.info.full_name} (yours, push OK), default branch {gh.info.default_branch}")
+        print(f"GitHub: {gh.info.full_name} (as {gh.info.user}, push OK), default branch {gh.info.default_branch}")
     results = Path(o["results"]) if o.get("results") else ROOT / "results" / name.lower()
     results.mkdir(parents=True, exist_ok=True)
     clone = prepare_clone(owner, name, Path(o["work"]), gh, source=o.get("source"))
@@ -182,7 +183,8 @@ def report(state: RunState) -> dict:
     o = state["options"]
     step("8/8 Pull request")
     pr = open_pr(Path(state["results"]), Path(state["clone"]), f"{state['owner']}/{state['name']}",
-                 dry_run=o.get("dry_run", False), draft=o.get("draft", False))
+                 dry_run=o.get("dry_run", False), draft=o.get("draft", False),
+                 installation_id=o.get("installation"))
     return {"pr_url": pr, "steps_done": _done(state, "report")}
 
 
@@ -252,9 +254,9 @@ def _site(state: RunState):
     return Sandbox.in_place(Path(state["clone"]), state["build"], state["start"], env=env, docker=docker)
 
 
-def _github(owner: str, name: str):
-    from reporter.github import GitHubRepo
-    return GitHubRepo(os.environ.get("GITHUB_TOKEN", ""), owner, name)
+def _github(owner: str, name: str, installation_id: int | None = None):
+    from reporter.github import connect
+    return connect(owner, name, installation_id)
 
 
 def _describe(config, max_cost: float | None, max_pages: int) -> str:

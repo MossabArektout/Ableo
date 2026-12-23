@@ -62,7 +62,7 @@ class ServiceTest(unittest.TestCase):
 
     def setUp(self):
         with psycopg.connect(TEST_URL) as conn:
-            conn.execute("TRUNCATE runs")
+            conn.execute("TRUNCATE runs, installations")
         redis.Redis.from_url(TEST_REDIS).flushdb()
 
     def status(self, run_id: str) -> dict:
@@ -85,10 +85,53 @@ class ApiTests(ServiceTest):
         self.assertEqual([x["id"] for x in self.client.get("/runs").json()], [run["id"]])
 
     def test_runs_are_really_in_postgres(self):
+        db.save_installation(self.app.state.pool, 7, "acme", "Organization")
         run = self.client.post("/runs", json={"repo": "acme/shop", "dry_run": False}).json()
         with psycopg.connect(TEST_URL) as conn:
             row = conn.execute("SELECT repo, dry_run, status FROM runs WHERE id = %s", (run["id"],)).fetchone()
         self.assertEqual(row, ("acme/shop", False, "queued"))
+
+    def test_run_is_linked_to_the_installation(self):
+        pool = self.app.state.pool
+        real = {"repo": "acme/shop", "dry_run": False}
+        self.assertEqual(self.client.post("/runs", json=real).status_code, 409)  # App not installed
+        self.assertEqual(self.client.get("/runs").json(), [])
+        self.assertIsNone(self.client.post("/runs", json={"repo": "acme/shop"}).json()["installation_id"])  # dry run
+        db.save_installation(pool, 7, "Acme", "Organization")
+        run = self.client.post("/runs", json=real).json()  # "acme" finds "Acme"
+        self.assertEqual(run["installation_id"], 7)
+        db.save_installation(pool, 7, "Acme", "Organization", "suspended")
+        self.assertEqual(self.client.post("/runs", json=real).status_code, 409)
+        self.assertEqual(self.client.post("/runs", json={**real, "repo": "other/shop"}).status_code, 409)
+
+    def test_sync_installations(self):
+        from types import SimpleNamespace as NS
+        from unittest import mock
+
+        from api.installations import sync
+        pool = self.app.state.pool
+
+        def github(*items):
+            gh = mock.MagicMock()
+            gh.rest.paginate.return_value = iter(items)
+            return gh
+        a = NS(id=1, account=NS(login="ann", type="User"), suspended_at=None)
+        b = NS(id=2, account=NS(login="bob", type="User"), suspended_at="2026-12-01")
+        self.assertEqual(sync(pool, github(a, b)), {"found": 2, "removed": 0})
+        self.assertEqual((db.installation_for(pool, "ann"), db.installation_for(pool, "bob")), (1, None))
+        run = self.client.post("/runs", json={"repo": "ann/site"}).json()
+        a.account.login = "anna"  # renamed on GitHub
+        sync(pool, github(a))
+        self.assertEqual((db.installation_for(pool, "ann"), db.installation_for(pool, "anna")), (None, 1))
+        self.assertEqual(sync(pool, github()), {"found": 0, "removed": 1})  # bob was already removed
+        self.assertIsNone(db.installation_for(pool, "anna"))
+        self.assertEqual(self.status(run["id"])["installation_id"], 1)  # the old run still knows its customer
+        broken = mock.MagicMock()
+        broken.rest.paginate.side_effect = ConnectionError
+        sync(pool, github(a))
+        with self.assertRaises(ConnectionError):
+            sync(pool, broken)
+        self.assertEqual(db.installation_for(pool, "anna"), 1)  # GitHub down: nobody is removed
 
     def test_newest_first(self):
         ids = [self.client.post("/runs", json={"repo": f"acme/app{i}"}).json()["id"] for i in range(3)]

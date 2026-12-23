@@ -91,6 +91,7 @@ def pipeline_command(run: dict, dirs: RunDirs, extra: list[str] | tuple = ()) ->
             "--cleanup", "--max-cost", os.environ.get("ABLEO_RUN_MAX_COST", "5"),
             "--thread", run["id"],  # the checkpoint database comes in ABLEO_CHECKPOINT_URL
             "--spent-before", str(run.get("cost_usd") or 0),
+            *(["--installation", str(run["installation_id"])] if run.get("installation_id") else []),
             *(["--dry-run"] if run["dry_run"] else []), *extra]
 
 

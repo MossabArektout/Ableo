@@ -7,6 +7,7 @@
 17.1: the endpoints.  17.2: runs are stored in Postgres (api/db.py), so a restart keeps them.
 17.3: each new run goes into the Redis queue; the worker (api/worker.py) picks it up.
 17.5: what a run found and did: /results, /issues, /log, /pr (read from data/runs/<id>/).
+16.4: each run is linked to the GitHub App installation of the repo's owner.
 17.6: POST /runs/{id}/resume: a failed run goes on after its last finished step (LangGraph checkpoints).
 """
 
@@ -75,6 +76,7 @@ class Run(BaseModel):
     pr_url: str | None = None
     error: str | None = None
     attempts: int = 1
+    installation_id: int | None = None
 
 
 # ---------------------------------------------------------------- endpoints
@@ -90,7 +92,13 @@ def health() -> dict:
 async def create_run(req: RunRequest, request: Request) -> Run:
     """Ask Ableo to fix a repo. 202 = accepted: a worker does the run later, not this request."""
     pool = request.app.state.pool
-    row = await asyncio.to_thread(db.insert_run, pool, req.repo, req.dry_run)  # 1. remember it (Postgres)
+    # Which customer is it for? A real run needs one: the server never uses a personal token for a PR.
+    installation = await asyncio.to_thread(db.installation_for, pool, req.repo.split("/")[0])
+    if installation is None and not req.dry_run:
+        raise HTTPException(status_code=409, detail="the Ableo GitHub App is not installed on this account: "
+                            "install it first, or use dry_run")
+    # 1. remember it (Postgres)
+    row = await asyncio.to_thread(db.insert_run, pool, req.repo, req.dry_run, installation)
     try:
         # 2. put it in the line (Redis). _job_id = the run id: the same run can't be queued twice.
         await request.app.state.queue.enqueue_job("run_job", row["id"], _job_id=row["id"])

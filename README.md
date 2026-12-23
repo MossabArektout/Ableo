@@ -144,6 +144,12 @@ pushes, and opens a PR with one section per fix (problem, fix, proof, diff), plu
 never force-pushes. The token (`GITHUB_TOKEN` in `.env`) is used per command and never saved in the clone.
 Clones live in `work/` (gitignored).
 
+**GitHub App login** (`reporter/app_auth.py`): with `GITHUB_APP_ID` and `GITHUB_APP_KEY_PATH` in `.env`, `installation_token(id, repo)`
+gets a 1-hour token for one repo of one customer. Keep the `.pem` key outside the project.
+`python -m pipeline you/app --installation <id>` then clones and opens the PR as the App's bot instead of you.
+`python -m api.installations` copies the installations into Postgres; the API links each run to its owner's
+installation, and refuses a real run (not `dry_run`) when the App is not installed.
+
 ## Reviewer
 
 A second Claude agent judges each fix before it is verified: the Verifier checks that a fix **works**,

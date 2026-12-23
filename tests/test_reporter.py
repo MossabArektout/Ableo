@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import subprocess
 import tempfile
 import unittest
@@ -9,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from reporter.github import GitHubRepo, RepoInfo, ReportError, _hide, parse_repo
+from reporter.github import GitHubRepo, RepoInfo, ReportError, _hide, connect, parse_repo
 from reporter.pr import commit_message, pr_body, pr_title
 
 DIFF = "--- a/a.tsx\n+++ b/a.tsx\n@@ -1 +1 @@\n-<img>\n+<img alt=\"\">\n"
@@ -129,6 +130,52 @@ class SafetyTests(unittest.TestCase):
             GitHubRepo("tok", "me", "app")
         with self._fake():
             self.assertEqual(GitHubRepo("tok", "me", "app").info.default_branch, "main")
+
+    def _app(self, full_name="acme/app", can_open_pr=True):
+        """GitHub as seen by the App: one repo, and the bot's account."""
+        from reporter.app_auth import InstallationToken
+        owner, name = full_name.split("/")
+        gh = mock.MagicMock()
+        gh.rest.apps.list_repos_accessible_to_installation.return_value.parsed_data.repositories = [
+            SimpleNamespace(full_name=full_name, owner=SimpleNamespace(login=owner), name=name, default_branch="dev")]
+        gh.rest.users.get_by_username.return_value.parsed_data = SimpleNamespace(login="ableo[bot]", id=99)
+        stack = contextlib.ExitStack()
+        stack.enter_context(mock.patch("githubkit.GitHub", return_value=gh))
+        stack.enter_context(mock.patch("reporter.app_auth.app_slug", return_value="ableo"))
+        self.token = stack.enter_context(mock.patch(
+            "reporter.app_auth.installation_token", return_value=InstallationToken("ghs_x", None, can_open_pr)))
+        return stack
+
+    def test_as_the_app(self):
+        with self._app():
+            gh = connect("Acme", "app", installation_id=7)
+        self.token.assert_called_once_with(7, "app")  # a token for this one repo only
+        self.assertEqual((gh.info.full_name, gh.info.default_branch, gh.info.user), ("acme/app", "dev", "ableo[bot]"))
+        with self.assertRaises(ReportError):
+            gh.push(Path("."), "dev")  # same branch rules as with a personal token
+        with self._app("acme/app"), self.assertRaisesRegex(ReportError, "not installed on evil/app"):
+            connect("evil", "app", installation_id=7)  # same repo name, other owner
+        with self._app(can_open_pr=False), self.assertRaisesRegex(ReportError, "write access"):
+            connect("acme", "app", installation_id=7)
+
+    def test_the_app_commits_as_its_bot(self):
+        with tempfile.TemporaryDirectory() as d:
+            origin, clone = Path(d) / "origin", Path(d) / "clone"
+            def git(cwd, *a):
+                return subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+            origin.mkdir()
+            git(origin, "init", "-q", "-b", "dev")
+            git(origin, "config", "user.email", "t@t"); git(origin, "config", "user.name", "t")
+            (origin / "a.tsx").write_text("<img>\n")
+            git(origin, "add", "."); git(origin, "commit", "-qm", "init")
+            git(Path(d), "clone", "-q", str(origin), "clone")
+            git(clone, "config", "user.email", "dev@pc"); git(clone, "config", "user.name", "dev")  # must not be used
+            (Path(d) / "f.patch").write_text(DIFF)
+            with self._app():
+                gh = connect("acme", "app", installation_id=7)
+            gh.commit_patch(clone, Path(d) / "f.patch", "ableo/a11y-test", "fix\n")
+            self.assertEqual(git(clone, "log", "-1", "--format=%an %ae"),
+                             "ableo[bot] 99+ableo[bot]@users.noreply.github.com")
 
     def test_never_touches_the_default_branch(self):
         with self._fake():

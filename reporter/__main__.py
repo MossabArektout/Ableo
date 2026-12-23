@@ -8,17 +8,17 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from datetime import datetime
 from pathlib import Path
 
-from .github import GitHubRepo, ReportError, parse_repo
+from .github import ReportError, connect, parse_repo
 from .pr import commit_message, pr_body, pr_title
 
 
 def report(results_dir: Path, repo_dir: Path, github: str, *, dry_run: bool = False,
-           allow_org: bool = False, draft: bool = False) -> str | None:
+           allow_org: bool = False, draft: bool = False,
+           installation_id: int | None = None) -> str | None:
     """Open the PR. Returns its URL (None for a dry run). Raises ReportError."""
     verify = _load(results_dir / "verified.json")
     located = _load(results_dir / "located.json")
@@ -47,7 +47,7 @@ def report(results_dir: Path, repo_dir: Path, github: str, *, dry_run: bool = Fa
     from dotenv import load_dotenv
     load_dotenv()
     owner, name = parse_repo(github)
-    gh = GitHubRepo(os.environ.get("GITHUB_TOKEN", ""), owner, name, allow_org=allow_org)
+    gh = connect(owner, name, installation_id, allow_org)
     branch = f"ableo/a11y-{datetime.now():%Y%m%d-%H%M%S}"
     print(f"Branch {branch} from {gh.info.default_branch} ...")
     sha = gh.commit_patch(repo_dir, patch, branch, commit_message(verified))
@@ -78,10 +78,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--dry-run", action="store_true", help="write pr.md only, push nothing")
     p.add_argument("--draft", action="store_true", help="open the PR as a draft")
     p.add_argument("--allow-org", action="store_true", help="allow repos owned by an organization you can push to")
+    p.add_argument("--installation", type=int, help="open the PR as the Ableo GitHub App, with this installation id")
     args = p.parse_args(argv)
     try:
         report(args.results, args.repo_dir, args.github, dry_run=args.dry_run,
-               allow_org=args.allow_org, draft=args.draft)
+               allow_org=args.allow_org, draft=args.draft, installation_id=args.installation)
     except ReportError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2

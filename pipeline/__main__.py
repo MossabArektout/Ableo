@@ -50,6 +50,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--model", help="Claude model for the agents, e.g. claude-sonnet-5-5 (default: the agents' own, Opus 5.5)")
     p.add_argument("--max-cost", type=float, default=5.0,
                    help="most USD to spend on Claude in this run, 0 = no limit (default: 5)")
+    p.add_argument("--installation", type=int,
+                   help="work as the Ableo GitHub App, with this installation id (default: your GITHUB_TOKEN)")
     p.add_argument("--summary", type=Path, help="write the outcome here as JSON (for the worker)")
     p.add_argument("--cleanup", action="store_true", help="remove the run's Docker packages volume at the end")
     p.add_argument("--source", help="clone from this git URL or folder instead of GitHub (development, --dry-run only)")
@@ -101,7 +103,8 @@ def _main(args: argparse.Namespace, summary: dict) -> int:
                "family": args.family, "limit": args.limit, "fixes": str(args.fixes) if args.fixes else None,
                "workers": args.workers, "no_ai_plan": args.no_ai_plan, "no_review": args.no_review,
                "dry_run": args.dry_run, "draft": args.draft, "sandbox": args.sandbox,
-               "max_cost": args.max_cost, "source": args.source, "model": args.model}
+               "max_cost": args.max_cost, "source": args.source, "model": args.model,
+               "installation": args.installation}
     t0 = time.monotonic()
     state: dict = {}
     try:

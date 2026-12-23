@@ -68,6 +68,9 @@ class WorkerPipelineTests(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--spent-before") + 1], "1.5")  # a resumed run's budget shrinks
         cmd = worker.pipeline_command({"id": "r1", "repo": "acme/shop", "dry_run": False}, dirs)
         self.assertNotIn("--dry-run", cmd)  # a real run may open the PR
+        self.assertNotIn("--installation", cmd)
+        cmd = worker.pipeline_command({"id": "r1", "repo": "a/b", "dry_run": False, "installation_id": 7}, dirs)
+        self.assertEqual(cmd[cmd.index("--installation") + 1], "7")  # works as the App for this customer
 
     def test_a_stopped_pipeline_becomes_RunFailed_with_its_reason(self):
         with self.assertRaises(worker.RunFailed) as ctx:

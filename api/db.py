@@ -18,7 +18,7 @@ from psycopg_pool import ConnectionPool
 LOCAL_URL = "postgresql://ableo:ableo@127.0.0.1:5433/ableo"
 SCHEMA = Path(__file__).with_name("schema.sql")
 _COLUMNS = ("id::text, repo, dry_run, status, created_at, started_at, finished_at, cost_usd::float, pr_url, "
-            "error, attempts")
+            "error, attempts, installation_id")
 STUCK_AFTER = "35 minutes"  # a run "running" this long has lost its worker (the job limit is 30 minutes)
 
 
@@ -39,11 +39,11 @@ def create_schema(pool: ConnectionPool) -> None:
         conn.execute(SCHEMA.read_text(encoding="utf-8"))
 
 
-def insert_run(pool: ConnectionPool, repo: str, dry_run: bool) -> dict:
+def insert_run(pool: ConnectionPool, repo: str, dry_run: bool, installation_id: int | None = None) -> dict:
     with pool.connection() as conn:
         return conn.execute(
-            f"INSERT INTO runs (repo, dry_run) VALUES (%s, %s) RETURNING {_COLUMNS}",
-            (repo, dry_run)).fetchone()
+            f"INSERT INTO runs (repo, dry_run, installation_id) VALUES (%s, %s, %s) RETURNING {_COLUMNS}",
+            (repo, dry_run, installation_id)).fetchone()
 
 
 def get_run(pool: ConnectionPool, run_id: str) -> dict | None:
@@ -55,6 +55,34 @@ def list_runs(pool: ConnectionPool, limit: int = 50) -> list[dict]:
     with pool.connection() as conn:
         return conn.execute(f"SELECT {_COLUMNS} FROM runs ORDER BY created_at DESC LIMIT %s",
                             (limit,)).fetchall()
+
+
+# ---------------------------------------------------------------- GitHub App installations (16.4)
+
+
+def save_installation(pool: ConnectionPool, id: int, account: str, account_type: str, status: str = "active") -> None:
+    """Add it, or update it if we know it already (renamed account, suspended...)."""
+    with pool.connection() as conn:
+        conn.execute(
+            "INSERT INTO installations (id, account, account_type, status) VALUES (%s, %s, %s, %s) "
+            "ON CONFLICT (id) DO UPDATE SET account = EXCLUDED.account, account_type = EXCLUDED.account_type, "
+            "status = EXCLUDED.status, updated_at = now()", (id, account, account_type, status))
+
+
+def remove_missing_installations(pool: ConnectionPool, known_ids: list[int]) -> int:
+    """GitHub does not list them any more = uninstalled. Returns how many changed."""
+    with pool.connection() as conn:
+        return conn.execute(
+            "UPDATE installations SET status = 'removed', updated_at = now() "
+            "WHERE status <> 'removed' AND NOT (id = ANY(%s::bigint[]))", (known_ids,)).rowcount
+
+
+def installation_for(pool: ConnectionPool, owner: str) -> int | None:
+    """The active installation of this GitHub account (names ignore upper/lower case), or None."""
+    with pool.connection() as conn:
+        row = conn.execute("SELECT id FROM installations WHERE lower(account) = lower(%s) AND status = 'active' "
+                           "ORDER BY id DESC LIMIT 1", (owner,)).fetchone()
+    return row["id"] if row else None
 
 
 # ---------------------------------------------------------------- used by the worker (17.3)

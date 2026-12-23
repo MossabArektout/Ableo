@@ -1,7 +1,8 @@
 """GitHub side of the reporter: safety checks, branch, commit, push, pull request.
 
 Safety rules (checked in code, not just promised):
-  - only repos owned by the token's user (or with --allow-org), with push access
+  - personal token: only repos owned by the token's user (or with --allow-org), with push access
+  - GitHub App: only repos the customer gave to the App, with a 1-hour token for that one repo
   - never pushes to the default branch, never force-pushes: only new `ableo/...` branches
   - the token is passed to git per command (never saved in .git/config) and hidden in errors
 """
@@ -9,6 +10,7 @@ Safety rules (checked in code, not just promised):
 from __future__ import annotations
 
 import base64
+import os
 import re
 import subprocess
 from dataclasses import dataclass
@@ -26,7 +28,7 @@ class RepoInfo:
     owner: str
     name: str
     default_branch: str
-    user: str  # the token's user
+    user: str  # who opens the PR: the token's user, or the App's bot
 
     @property
     def full_name(self) -> str:
@@ -68,6 +70,33 @@ class GitHubRepo:
         self.info = RepoInfo(repo.owner.login, repo.name, repo.default_branch, user)
         # Commit author if the clone has none: the user's private GitHub "noreply" address.
         self.noreply = (user, f"{me.id}+{user}@users.noreply.github.com")
+        self.as_app = False
+
+    @classmethod
+    def from_installation(cls, installation_id: int, owner: str, name: str) -> GitHubRepo:
+        """The same, but as the Ableo App on a customer's repo: the PR comes from "ableo[bot]"."""
+        from githubkit import GitHub
+
+        from .app_auth import app_slug, installation_token
+        access = installation_token(installation_id, name)
+        if not access.can_open_pr:
+            raise ReportError("the App needs write access to contents and pull requests on this repo")
+        self = cls.__new__(cls)
+        self.token, self.as_app = access.token, True
+        self.gh = GitHub(access.token)
+        try:
+            repos = self.gh.rest.apps.list_repos_accessible_to_installation().parsed_data.repositories
+            bot = self.gh.rest.users.get_by_username(f"{app_slug()}[bot]").parsed_data
+        except Exception as exc:
+            raise ReportError(f"GitHub refused: {_hide(str(exc), access.token)}") from None
+        # The token was asked with the repo NAME only: check it is this owner's repo, not a namesake.
+        # (repo.permissions says push=False for Apps even when they can push: the token's own count.)
+        repo = next((r for r in repos if r.full_name.lower() == f"{owner}/{name}".lower()), None)
+        if repo is None:
+            raise ReportError(f"the App is not installed on {owner}/{name}")
+        self.info = RepoInfo(repo.owner.login, repo.name, repo.default_branch, bot.login)
+        self.noreply = (bot.login, f"{bot.id}+{bot.login}@users.noreply.github.com")
+        return self
 
     # ------------------------------------------------------------ git
 
@@ -95,7 +124,7 @@ class GitHubRepo:
             self.git(repo_dir, "apply", str(patch_file.resolve()))
             self.git(repo_dir, "add", "-A")
             ident = []
-            if not _config(repo_dir, "user.email"):
+            if self.as_app or not _config(repo_dir, "user.email"):  # the App always signs as its bot
                 ident = ["-c", f"user.name={self.noreply[0]}", "-c", f"user.email={self.noreply[1]}"]
             # The message goes through stdin: any length, any characters.
             r = subprocess.run(["git", *ident, "commit", "-q", "-F", "-"], cwd=repo_dir, input=message,
@@ -130,6 +159,13 @@ class GitHubRepo:
         except Exception as exc:
             raise ReportError(f"could not open the PR: {_hide(str(exc), self.token)}") from None
         return pr.html_url
+
+
+def connect(owner: str, name: str, installation_id: int | None = None, allow_org: bool = False) -> GitHubRepo:
+    """As the App when we know the customer's installation, else with the personal GITHUB_TOKEN."""
+    if installation_id:
+        return GitHubRepo.from_installation(installation_id, owner, name)
+    return GitHubRepo(os.environ.get("GITHUB_TOKEN", ""), owner, name, allow_org=allow_org)
 
 
 def _config(repo_dir: Path, key: str) -> str:
