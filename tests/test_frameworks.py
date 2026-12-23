@@ -44,7 +44,7 @@ class DetectionTests(unittest.TestCase):
         self.assertEqual(kind_of(F / "vue_app"), "vite-vue")
         self.assertEqual(kind_of(F / "nuxt_app"), "nuxt")
         self.assertEqual(kind_of(F / "html_site"), "html")
-        self.assertEqual(kind_of(ROOT / "test-site"), "next")
+        self.assertEqual(kind_of(ROOT / "tests" / "fixtures" / "locator_app"), "next")
 
     def test_monorepo_finds_every_app(self):
         kinds = sorted(a.kind for a in find_apps(F))
@@ -171,7 +171,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(default_commands(F / "vue_app"), ("npm run build", STATIC + "dist"))
         self.assertEqual(default_commands(F / "nuxt_app"), ("npm run build", "node .output/server/index.mjs"))
         self.assertEqual(default_commands(F / "html_site"), (None, STATIC + "."))
-        self.assertEqual(default_commands(ROOT / "test-site")[1], "npx --no-install next start -p {port}")
+        self.assertEqual(default_commands(ROOT / "tests" / "fixtures" / "locator_app")[1], "npx --no-install next start -p {port}")
 
     def test_html_site_needs_no_install_or_build(self):
         build, start = default_commands(F / "html_site")

@@ -1,5 +1,7 @@
 # Ableo
 
+[![tests](https://github.com/MossabArektout/Ableo/actions/workflows/tests.yml/badge.svg)](https://github.com/MossabArektout/Ableo/actions/workflows/tests.yml)
+
 An AI agent that finds and fixes accessibility issues in websites, then opens a pull request.
 
 - **Scan:** Playwright + axe-core check the site's preview URL.
