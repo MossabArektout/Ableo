@@ -1,4 +1,9 @@
-# Ableo
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/ableo-logo-white.svg">
+    <img src="docs/ableo-logo-black.svg" alt="Ableo" width="280">
+  </picture>
+</h1>
 
 [![tests](https://github.com/MossabArektout/Ableo/actions/workflows/tests.yml/badge.svg)](https://github.com/MossabArektout/Ableo/actions/workflows/tests.yml)
 
