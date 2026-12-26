@@ -1,4 +1,4 @@
-<h1>
+<h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/ableo-logo-white.svg">
     <img src="docs/ableo-logo-black.svg" alt="Ableo" width="280">
