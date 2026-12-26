@@ -1,5 +1,5 @@
-# Local services for Ableo's backend (step 17). Start:  docker compose up -d
-# Only this computer can reach them (127.0.0.1). At launch: Supabase (Postgres) and a hosted Redis.
+# Local services for Ableo's backend. Start:  docker compose up -d
+# Only this computer can reach them (127.0.0.1).
 services:
   postgres:
     image: postgres:17-alpine
@@ -23,10 +23,10 @@ services:
       test: ["CMD", "redis-cli", "ping"]
       interval: 2s
       retries: 15
-  # LangGraph Studio's server, to SEE the pipeline graph (17.6). Not started by "up -d":
+  # LangGraph Studio's server, to SEE the pipeline graph. Not started by "up -d":
   #   docker compose --profile studio up studio
   # then open https://smith.langchain.com/studio/?baseUrl=http://127.0.0.1:2024
-  # It runs in Linux because Windows Smart App Control blocks the server program on this PC.
+  # It runs in Linux because Windows Smart App Control can block the server program.
   # Only the graph file is mounted, read-only, and no secrets: it can draw the graph, not run Ableo.
   studio:
     image: python:3.12-slim

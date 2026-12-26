@@ -1,4 +1,4 @@
-"""Step 15: the customer's .ableo.yml.
+"""The customer's .ableo.yml.
 
 It comes from a repo we don't control, so besides "does each setting work", the tests check that
 it can only narrow what Ableo does and that mistakes are errors, not silently ignored.

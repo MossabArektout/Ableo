@@ -1,4 +1,4 @@
-"""Step 17.7: GitHub's webhook, on the real test database. Messages are signed like GitHub does."""
+"""GitHub's webhook, on the real test database. Messages are signed like GitHub does."""
 
 from __future__ import annotations
 

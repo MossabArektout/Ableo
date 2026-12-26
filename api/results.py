@@ -1,4 +1,4 @@
-"""What a run found and did, read from the files the pipeline wrote (step 17.5).
+"""What a run found and did, read from the files the pipeline wrote.
 
     data/runs/<id>/results/scan.json        pages + issues found (scanner)
                            located.json     each issue's file and line, and what .ableo.yml skipped

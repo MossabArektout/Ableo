@@ -1,4 +1,4 @@
-"""Step 10.5: the MCP server. Real scans on a small page (needs Chromium), no Claude call."""
+"""The MCP server. Real scans on a small page (needs Chromium), no Claude call."""
 
 from __future__ import annotations
 

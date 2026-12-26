@@ -5,7 +5,7 @@ create) plus two Ableo tools (search_code, flag_issue). Claude only ASKS; this
 file does the work, with Ableo's safety rules.
 
 Claude never touches the real files. Every change goes into an in-memory copy
-(the "overlay"); the original repo stays untouched. The verifier (step 7)
+(the "overlay"); the original repo stays untouched. The verifier
 decides later which changes are good enough to keep.
 """
 

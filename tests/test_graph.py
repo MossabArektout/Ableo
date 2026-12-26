@@ -1,4 +1,4 @@
-"""Step 17.6: the pipeline as a LangGraph graph, checkpoints in Postgres, and resuming a failed run.
+"""The pipeline as a LangGraph graph, checkpoints in Postgres, and resuming a failed run.
 
 The real steps (clone, Docker, Claude) are swapped for fakes that only record they ran, so these
 tests check the graph and the resume logic in seconds. Needs the local Postgres (docker compose up -d).

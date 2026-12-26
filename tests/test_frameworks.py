@@ -1,4 +1,4 @@
-"""Step 14: other frameworks (React + Vite, Vue + Vite, Nuxt, plain HTML).
+"""Other frameworks (React + Vite, Vue + Vite, Nuxt, plain HTML).
 
 - Detection, page URL -> files, and "which files does this page import".
 - The locator on each fixture: the same markup on two pages must map to the page's own file.

@@ -259,7 +259,7 @@ def _site_is_up() -> bool:
 @unittest.skipUnless((TEST_SITE / "known_issues.json").exists(), "test-site not found")
 @unittest.skipUnless(_site_is_up(), f"test site not running on {BASE}")
 class TestSiteTest(unittest.TestCase):
-    """Step 5 'done when': each test-site issue maps to the right file and line."""
+    """Each test-site issue maps to the right file and line."""
 
     @classmethod
     def setUpClass(cls):

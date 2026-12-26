@@ -4,12 +4,12 @@
     python -m uvicorn api.app:app --reload      # then open http://127.0.0.1:8000/docs
     arq api.worker.WorkerSettings               # in another terminal: the worker that does the runs
 
-17.1: the endpoints.  17.2: runs are stored in Postgres (api/db.py), so a restart keeps them.
-17.3: each new run goes into the Redis queue; the worker (api/worker.py) picks it up.
-17.5: what a run found and did: /results, /issues, /log, /pr (read from data/runs/<id>/).
-16.4: each run is linked to the GitHub App installation of the repo's owner.
-17.7: POST /webhooks/github: GitHub says who installed or uninstalled the App (api/webhooks.py).
-17.6: POST /runs/{id}/resume: a failed run goes on after its last finished step (LangGraph checkpoints).
+Runs are stored in Postgres (api/db.py), so a restart keeps them.
+Each new run goes into the Redis queue; the worker (api/worker.py) picks it up.
+What a run found and did: /results, /issues, /log, /pr (read from data/runs/<id>/).
+Each run is linked to the GitHub App installation of the repo's owner.
+POST /webhooks/github: GitHub says who installed or uninstalled the App (api/webhooks.py).
+POST /runs/{id}/resume: a failed run goes on after its last finished step (LangGraph checkpoints).
 """
 
 from __future__ import annotations
@@ -139,7 +139,7 @@ async def resume_run(run_id: str, request: Request) -> Run:
     return Run(**row)
 
 
-# ---------------------------------------------------------------- results of a run (17.5)
+# ---------------------------------------------------------------- results of a run
 
 
 class Issue(BaseModel):

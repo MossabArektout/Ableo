@@ -1,4 +1,4 @@
-"""GitHub tells us when somebody installs or uninstalls the App (step 17.7).
+"""GitHub tells us when somebody installs or uninstalls the App.
 
     POST /webhooks/github        GitHub calls it; the installations table is updated at once
 

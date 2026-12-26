@@ -1,8 +1,8 @@
-"""Step 17.4: the worker runs the real pipeline in its own process.
+"""The worker runs the real pipeline in its own process.
 
 Fast tests run a real `python -m pipeline` that stops early (bad input), so no Docker or network.
 The full run (clone -> scan -> locate on a small HTML site, stopped at "fix" by an invalid Claude
-key, so it costs nothing) needs Docker: ABLEO_DOCKER_TEST=1. It is then resumed (17.6).
+key, so it costs nothing) needs Docker: ABLEO_DOCKER_TEST=1. It is then resumed.
 Checkpoints go to the test database (ableo_test), never the real one.
 """
 

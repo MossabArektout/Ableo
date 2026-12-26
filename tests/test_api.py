@@ -1,4 +1,4 @@
-"""Step 17: the API and the worker, on a real Postgres and Redis (docker compose up -d).
+"""The API and the worker, on a real Postgres and Redis (docker compose up -d).
 
 The tests never touch real data: Postgres database ableo_test and Redis database 1, both emptied
 before each test. Skipped when the services are not running.

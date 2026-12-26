@@ -1,4 +1,4 @@
-"""Step 17.5: reading what a run found and did (api/results.py), and the endpoints that show it.
+"""Reading what a run found and did (api/results.py), and the endpoints that show it.
 
 The result files are written by hand here, shaped like the pipeline's, with one issue for every
 outcome. The endpoint tests need the local Postgres + Redis (docker compose up -d).

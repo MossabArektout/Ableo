@@ -189,3 +189,9 @@ It runs locally and isn't deployed yet. The API has no login, so don't put it on
 1. Test on four more open-source projects
 2. Review only the risky fixes, to lower the cost
 3. A web dashboard with login
+
+## License
+
+[AGPL-3.0](LICENSE). You can use, change and share Ableo. If you distribute it, or offer a modified version as an online service, you must share your source code under the same license.
+
+axe-core, in `scanner/vendor/`, keeps its own license: [MPL-2.0](scanner/vendor/AXE_LICENSE).

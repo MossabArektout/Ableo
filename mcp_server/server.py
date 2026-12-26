@@ -1,4 +1,4 @@
-"""Ableo as an MCP server (step 10.5): Claude Code, Cursor... can use the scanner and the locator.
+"""Ableo as an MCP server: Claude Code, Cursor... can use the scanner and the locator.
 
     scan(url)              -> what is wrong on the running site
     locate(scan_id, repo)  -> which file and line to change, and how to fix each rule

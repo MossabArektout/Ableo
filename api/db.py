@@ -57,7 +57,7 @@ def list_runs(pool: ConnectionPool, limit: int = 50) -> list[dict]:
                             (limit,)).fetchall()
 
 
-# ---------------------------------------------------------------- GitHub App installations (16.4)
+# ---------------------------------------------------------------- GitHub App installations
 
 
 def save_installation(pool: ConnectionPool, id: int, account: str, account_type: str, status: str = "active",
@@ -91,7 +91,7 @@ def installation_for(pool: ConnectionPool, owner: str) -> int | None:
     return row["id"] if row else None
 
 
-# ---------------------------------------------------------------- used by the worker (17.3)
+# ---------------------------------------------------------------- used by the worker
 
 
 def start_run(pool: ConnectionPool, run_id: str) -> dict | None:

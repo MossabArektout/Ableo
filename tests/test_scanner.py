@@ -73,7 +73,7 @@ def _site_is_up() -> bool:
 @unittest.skipUnless(KNOWN_ISSUES.exists(), "test-site/known_issues.json not found")
 @unittest.skipUnless(_site_is_up(), f"test site not running on {BASE_URL}")
 class KnownIssuesTest(unittest.TestCase):
-    """Step 3 'done when': the scan finds the bugs in known_issues.json."""
+    """The scan finds the bugs in known_issues.json."""
 
     @classmethod
     def setUpClass(cls):

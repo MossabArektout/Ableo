@@ -1,7 +1,7 @@
 """Command line for the reporter: verified fixes -> branch -> commit -> pull request.
 
-    python -m reporter results/invoiceflow --repo-dir work/InvoiceFlow --github MossabArektout/InvoiceFlow --dry-run
-    python -m reporter results/invoiceflow --repo-dir work/InvoiceFlow --github MossabArektout/InvoiceFlow
+    python -m reporter results/your-app --repo-dir work/your-app --github you/your-app --dry-run
+    python -m reporter results/your-app --repo-dir work/your-app --github you/your-app
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Ableo's pipeline as a LangGraph graph (step 17.6).
+"""Ableo's pipeline as a LangGraph graph.
 
     prepare -> install -> scan -> locate -> fix -> review -> verify -> report
                                                 \\______________/

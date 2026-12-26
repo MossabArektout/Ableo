@@ -1,4 +1,4 @@
-"""The worker: takes runs from the Redis queue and does them (step 17.3).
+"""The worker: takes runs from the Redis queue and does them.
 
     docker compose up -d                        # Postgres + Redis
     arq api.worker.WorkerSettings               # start a worker (start more for more at once)
@@ -6,11 +6,11 @@
 The API only writes the run in Postgres and puts its id in the queue, then answers at once.
 This program does the slow part in the background:  queued -> running -> done / failed.
 
-17.4: each run is the real pipeline (python -m pipeline), in its OWN process, with its own folder:
+Each run is the real pipeline (python -m pipeline), in its OWN process, with its own folder:
     data/runs/<run id>/pipeline.log     everything the pipeline printed
     data/runs/<run id>/results/         scan.json, located.json, fixes/, verified.json ...
     data/runs/<run id>/summary.json     the outcome (ok, PR link, cost, error)
-17.6: the pipeline is a LangGraph graph with checkpoints in Postgres (thread = run id). A failed
+The pipeline is a LangGraph graph with checkpoints in Postgres (thread = run id). A failed
 run keeps its clone and packages; POST /runs/{id}/resume puts it back in the queue and it goes on
 after its last finished step. The clone and packages volume are deleted once a run is done.
 
@@ -51,7 +51,7 @@ async def fake_work(run: dict) -> dict:
     return {"cost_usd": 0.0, "pr_url": None}
 
 
-# ---------------------------------------------------------------- the real run (17.4)
+# ---------------------------------------------------------------- the real run
 
 
 class RunFailed(Exception):

@@ -1,4 +1,4 @@
-"""Copy the GitHub App's installations into Postgres (step 16.4).
+"""Copy the GitHub App's installations into Postgres.
 
     python -m api.installations
 
