@@ -12,9 +12,10 @@ import sys
 from pathlib import Path
 
 from fixer.agent import DEFAULT_EFFORT, DEFAULT_MODEL, Fixer, Task, load_policy
+from fixer.budget import BUDGET, RETRY_SHARE
 from fixer.workspace import Workspace
 
-from .agent import Reviewer, review_loop
+from .agent import Review, Reviewer, review_loop
 from .prompts import SYSTEM_PROMPT, build_review_task
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -75,10 +76,16 @@ def main(argv: list[str] | None = None) -> int:
     from concurrent.futures import ThreadPoolExecutor
     lock = threading.Lock()
 
-    def one(r: dict) -> dict:
+    def first_review(r: dict) -> Review:
+        return reviewer.review(task_for(located, r), r["diff"], r.get("summary", ""))
+
+    def finish(r: dict, first: Review) -> dict:
         lines: list[str] = []
+        again = first.verdict == "error" and first.reason.startswith("BudgetExceeded")
         res = review_loop(task_for(located, r), r, reviewer, None if args.no_refix else refix,
-                          max_rounds=args.rounds, log=lines.append)
+                          max_rounds=args.rounds, log=lines.append, first=None if again else first)
+        if again:  # the unfinished review was paid too
+            res["review_cost_usd"] = round(res["review_cost_usd"] + first.cost_usd, 5)
         with lock:  # print each fix's review in one block
             print(f"{r['location']}  {r['rules']}")
             for line in lines:
@@ -87,7 +94,20 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
-            reviewed = dict(zip(map(id, fixed), pool.map(one, fixed)))
+            # 1. Every fix gets its first review. The money for second attempts stays untouched.
+            if not args.no_refix:
+                BUDGET.hold_back(RETRY_SHARE)
+            try:
+                firsts = list(pool.map(first_review, fixed))
+            finally:
+                BUDGET.release_hold()
+            # 2. Second attempts, the fixes that solve the most issues first.
+            # 3. Reviews that step 1 had no money for, with what is left.
+            order = sorted(zip(fixed, firsts), key=lambda x: (x[1].verdict == "error", -len(x[0]["issue_ids"])))
+            reviewed = {}
+            for late in (False, True):
+                part = [(r, f) for r, f in order if (f.verdict == "error") == late]
+                reviewed.update(zip([id(r) for r, _ in part], pool.map(lambda x: finish(*x), part)))
         out = [reviewed.get(id(r), r) for r in report["results"]]
     except Exception as exc:
         print(f"\nStopped: {type(exc).__name__}: {exc}", file=sys.stderr)

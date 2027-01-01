@@ -139,10 +139,19 @@ class Reviewer:
 # ---------------------------------------------------------------- fix <-> review loop
 
 
+def second_attempt_cost(fix_usd: float, review_usd: float) -> float:
+    """What a new fix and its review will cost: like the first ones, plus 25% for the longer task.
+    The price of the first fix can be unknown (a ready fixes file): then count it like a review."""
+    return 1.25 * (max(fix_usd, review_usd) + review_usd) + BUDGET.estimate()  # + room for its last call
+
+
 def review_loop(task: Task, fix: FixResult | dict, reviewer: Reviewer,
                 refix: Callable[[Task, str], FixResult] | None, max_rounds: int = 2,
-                log: Callable[[str], None] | None = None) -> dict:
+                log: Callable[[str], None] | None = None, first: Review | None = None) -> dict:
     """Review a fix; on reject, ask the fixer again (max_rounds times). Returns the final fix as a dict.
+    `first` = the first review, if it was already made.
+
+    A second attempt (new fix + its review) only starts if the budget can pay for all of it.
 
     The dict gets "reviewer" (last verdict) and "review_rounds" (history). A fix still rejected at the
     end gets status "rejected", so it never reaches the PR.
@@ -151,8 +160,8 @@ def review_loop(task: Task, fix: FixResult | dict, reviewer: Reviewer,
     current = asdict(fix) if isinstance(fix, FixResult) else dict(fix)
     rounds: list[dict] = []
     extra_cost = 0.0
+    r = first or reviewer.review(task, current["diff"], current.get("summary", ""))
     for n in range(max_rounds + 1):
-        r = reviewer.review(task, current["diff"], current.get("summary", ""))
         extra_cost += r.cost_usd
         rounds.append({"round": n + 1, "verdict": r.verdict, "reason": r.reason, "suggestion": r.suggestion,
                        "diff": current["diff"], "cost_usd": r.cost_usd})
@@ -163,14 +172,22 @@ def review_loop(task: Task, fix: FixResult | dict, reviewer: Reviewer,
                     f"Previous fix:\n```diff\n{current['diff'].strip()}\n```\n"
                     f"Reason: {r.reason}\n" + (f"Suggestion: {r.suggestion}\n" if r.suggestion else "")
                     + "The files are back to their original state. Make a better fix.")
-        new = refix(task, feedback)
-        extra_cost += new.cost_usd or 0
-        if new.status != "fixed":
-            rounds.append({"round": n + 2, "verdict": "fixer_" + new.status,
-                           "reason": new.error or new.summary, "diff": "", "cost_usd": new.cost_usd})
-            break
-        keep = {k: current[k] for k in ("location", "file", "line", "rules", "issue_ids", "review")}
-        current = {**asdict(new), **keep}
+        needed = second_attempt_cost(current.get("cost_usd") or 0, r.cost_usd)
+        with BUDGET.ticket(needed) as paid:
+            if not paid:
+                reason = f"BudgetExceeded: not started, a second attempt costs about ${needed:.2f} and less is left"
+                log(f"      second attempt {reason.removeprefix('BudgetExceeded: ')}")
+                rounds.append({"round": n + 2, "verdict": "fixer_failed", "reason": reason, "diff": "", "cost_usd": 0.0})
+                break
+            new = refix(task, feedback)
+            extra_cost += new.cost_usd or 0
+            if new.status != "fixed":
+                rounds.append({"round": n + 2, "verdict": "fixer_" + new.status,
+                               "reason": new.error or new.summary, "diff": "", "cost_usd": new.cost_usd})
+                break
+            keep = {k: current[k] for k in ("location", "file", "line", "rules", "issue_ids", "review")}
+            current = {**asdict(new), **keep}
+            r = reviewer.review(task, current["diff"], current.get("summary", ""))
     last = rounds[-1]
     # The reviewer's own words. If the fixer's new attempt then failed (e.g. the budget ran out),
     # that is the LAST round, but the reason the user needs is still the reviewer's.

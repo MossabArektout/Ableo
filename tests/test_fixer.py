@@ -306,7 +306,7 @@ class AgentTests(unittest.TestCase):
         b.spent_usd = 0.7
         with self.assertRaises(BudgetExceeded) as e:
             b.call("claude-opus-5-5", lambda: None)
-        self.assertIn("fixers' share", str(e.exception))
+        self.assertIn("this step's share", str(e.exception))
         b.release_hold()
         b.check()  # the Reviewer may spend the last $0.30
         self.assertFalse(b.stopped)

@@ -28,7 +28,6 @@ from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 ROOT = Path(__file__).resolve().parent.parent
-REVIEW_SHARE = 0.3  # part of the Claude budget kept for the Reviewer and the Verifier's retries
 
 
 class RunState(TypedDict, total=False):
@@ -142,9 +141,9 @@ def fix(state: RunState) -> dict:
         extra += ["--limit", str(o["limit"])] if o.get("limit") else []
         extra += ["--no-ai-plan"] if o.get("no_ai_plan") else []
         extra += ["--model", o["model"]] if o.get("model") else []
-        from fixer.budget import BUDGET
-        # Keep money for the Reviewer and the Verifier's retries: the fixers spend at most 70%.
-        BUDGET.hold_back(REVIEW_SHARE)
+        from fixer.budget import BUDGET, RETRY_SHARE, REVIEW_SHARE
+        # Keep money for the reviews and for second attempts.
+        BUDGET.hold_back(RETRY_SHARE + (0 if o.get("no_review") else REVIEW_SHARE))
         run("orchestrator", [str(results / "located.json"), "--repo", state["clone"],
                              "--out", str(results / "fixes"), "--workers", str(o["workers"]), *extra])
     (results / "fixes" / "reviewed.json").unlink(missing_ok=True)  # never let an old review leak in
