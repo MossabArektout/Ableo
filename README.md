@@ -48,6 +48,15 @@ The budget ran out before the 3 rejected changes could be redone and approved, s
 
 "Verified" means that the project builds, the issue is gone in a new scan, and no new issue appeared.
 
+Since this run, I have made four improvements:
+
+- **Dark mode is scanned too**, and a fix that adds a color issue in either theme is rejected.
+- **Contrast ratios are calculated in code**, not estimated by the AI.
+- **Second attempts have their own part of the budget**, and one starts only if there is enough money to finish it.
+- **Landmark issues name the real cause**, for example the `<section>` that stops a `<footer>` from being a landmark.
+
+I haven't repeated the run yet, so the numbers above don't include these changes.
+
 This is one repo, not a benchmark. To try the same kind of run on your own fork, without opening a PR:
 
 ```bash
@@ -58,7 +67,7 @@ python -m pipeline you/your-fork --model claude-sonnet-5-5 --max-cost 1 --dry-ru
 
 ![GitHub repo, build in Docker, scan, locate, plan and fix, review, verify, pull request. Fixes rejected by the review or failed by the verification go back to plan and fix.](docs/how-it-works.png)
 
-1. **Scan:** opens each page in Chromium and runs axe-core.
+1. **Scan:** opens each page in Chromium and runs axe-core, then checks the colors again in dark mode.
 2. **Locate:** matches the HTML of each issue to the line that produced it. No AI here.
 3. **Fix:** an Orchestrator groups related issues, then several Fixers work in parallel.
 4. **Review:** another agent rejects fixes that pass the scanner but are bad, such as useless alt text.
@@ -144,7 +153,7 @@ docker compose up -d                          # Postgres and Redis
 python -m unittest discover -s tests -t .
 ```
 
-There are 216 tests, and none of them calls Claude. GitHub Actions runs them on Linux on every push and pull request. There, 16 are skipped: they need a local test site or real Docker builds. Nothing is deployed automatically.
+There are 264 tests, and none of them calls Claude. GitHub Actions runs them on Linux on every push and pull request. There, 16 are skipped: they need a local test site or real Docker builds. Nothing is deployed automatically.
 
 ## Project structure
 
