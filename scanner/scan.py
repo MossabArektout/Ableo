@@ -47,6 +47,35 @@ async ({ context, options, only }) => {
     options = { ...options, rules: Object.fromEntries(others.map((id) => [id, { enabled: false }])) };
   }
   const result = await axe.run(context || document, options);
+  // Landmark issues: also send the element and its parents, with the role axe gives each of them.
+  // The cause is often a parent, e.g. a <footer> inside a <section> is not a landmark.
+  const parents = (target) => {
+    if (target.length !== 1) return null;  // inside an iframe
+    let el = null;
+    for (const selector of [target[0]].flat()) el = (el ? el.shadowRoot : document).querySelector(selector);
+    const out = [];
+    for (; el && el !== document.documentElement; el = el.parentElement || el.getRootNode().host) {
+      out.push({
+        tag: el.localName,
+        role_attr: el.getAttribute("role"),
+        role: axe.commons.aria.getRole(el),
+        html: el.cloneNode(false).outerHTML.slice(0, 500),
+      });
+    }
+    return out;
+  };
+  const landmark = (id) => id === "region" || id.startsWith("landmark-");
+  const found = [...(result.violations || []), ...(result.incomplete || [])].filter((r) => landmark(r.id));
+  if (found.length) {
+    try {
+      axe.setup();
+      for (const r of found) for (const n of r.nodes) n.parents = parents(n.target);
+    } catch (e) {
+      // extra information only: the issues themselves are still reported
+    } finally {
+      axe.teardown();
+    }
+  }
   const pick = (rules, kind) => rules.map((r) => ({
     kind,
     rule: r.id,
@@ -60,6 +89,7 @@ async ({ context, options, only }) => {
       target: n.target,
       impact: n.impact,
       failure_summary: n.failureSummary || "",
+      parents: n.parents || null,
     })),
   }));
   return {
@@ -496,7 +526,8 @@ def _merge(
             if page_url not in issue["pages"]:
                 issue["pages"].append(page_url)
                 issue["locations"].append(
-                    {"page": page_url, "selector": selector, "target": node["target"]}
+                    {"page": page_url, "selector": selector, "target": node["target"],
+                     "parents": node.get("parents")}
                 )
 
 
@@ -555,6 +586,9 @@ def _build_report(
         issue["locations"].sort(key=lambda loc: loc["page"])
         issue["selector"] = issue["locations"][0]["selector"]
         issue["target"] = issue["locations"][0]["target"]
+        parents = [loc.pop("parents", None) for loc in issue["locations"]][0]
+        if parents:
+            issue["parents"] = parents
     issue_list = sorted(
         issues.values(),
         key=lambda i: (i["kind"] != "violation", impact_rank(i["impact"]),

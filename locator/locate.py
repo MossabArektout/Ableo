@@ -26,6 +26,7 @@ from .css import Rule, axe_colors, find_color_decl, note_shared_colors, parse_cs
 from .htmlinfo import HtmlElement, parse_element
 from .jsx import SourceElement, extract_elements, normalize_text
 from .frameworks import extra_deps, find_apps, page_files, stop_files
+from .landmarks import note_landmarks
 from .repo import MARKUP_EXT, STYLE_EXT, ImportResolver, list_files, read_text
 
 COLOR_RULES = {"color-contrast", "color-contrast-enhanced", "link-in-text-block"}
@@ -667,6 +668,22 @@ def locate(report: dict[str, Any], repo: Path, index: RepoIndex | None = None,
         else:
             kept.append(issue)
     note_shared_colors(kept)
+    places: dict[str, dict | None] = {}
+
+    def find(issue: dict, html: str) -> dict | None:
+        """Where a parent element is in the code (None = not sure enough to say)."""
+        if html not in places:
+            target = parse_element(html)
+            page = issue["pages"][0] if issue.get("pages") else ""
+            src = _locate_element({**issue, "html": html}, target, idx, idx.reachable(page) if page else None) \
+                if target else {}
+            # A wrapper used in several places is fixed where it is written, not where it is used.
+            at = src.get("definition") or src
+            places[html] = {"file": at["file"], "line": at["line"], "confidence": src["confidence"]} \
+                if src.get("status") == "found" else None
+        return places[html]
+
+    note_landmarks(kept, find)
     out["issues"] = kept
     out["ignored"] = ignored
 

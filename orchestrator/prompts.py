@@ -6,6 +6,7 @@ from typing import Any
 
 from fixer.agent import Task
 from fixer.prompts import EDITOR_TOOL, _trim
+from locator.landmarks import cause
 from reviewer.prompts import SEARCH_TOOL
 
 TOOLS: list[dict[str, Any]] = [
@@ -55,7 +56,8 @@ and traced to source locations. Each task below is one source location. Fixer ag
 them; several fixers work at the same time. Your job is the plan: how to group the tasks.
 
 Group tasks when one fixer should see them together:
-- the same root cause (e.g. a shared component, and the places that use it),
+- the same root cause (e.g. a shared component, and the places that use it). Tasks whose "cause" line \
+names the same parent element must be in one group: one change fixes them all,
 - the same component or the same small feature (e.g. all fields of one form),
 - fixes that must agree (e.g. labels in one form, or the same icon button used in several places).
 Keep unrelated tasks in separate groups: small groups finish faster and fail alone. Aim for \
@@ -84,6 +86,8 @@ def build_plan_task(tasks: dict[str, Task]) -> str:
         pages = {p for i in t.issues for p in i.get("pages", [])}
         if len(pages) > 1:
             lines.append(f"    on {len(pages)} pages")
+        for why in list(dict.fromkeys(filter(None, map(cause, t.issues))))[:3]:
+            lines.append(f"    cause: {why}")
         if src.get("definition"):
             d = src["definition"]
             lines.append(f"    usage of shared component {d['file']}:{d['line']}")

@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from locator.landmarks import parents_text
+
 from .contrast import facts
 
 EDITOR_TOOL = "str_replace_based_edit_tool"
@@ -120,6 +122,8 @@ only change it if every use of it is text on a similar background; otherwise cha
 check any other color with check_contrast, on every background the task lists for it, before you finish.
 - Colors are checked in the light theme and, if the site has one, in the dark theme. A color fix for \
 one theme must not break the other: if the same color is used in both, give each theme its own.
+- For landmark problems, read the parents listed in the task first: the cause can be a parent in another \
+file. A <header> or <footer> is only a landmark when it is not inside <article>, <aside>, <main>, <nav> or <section>.
 - Write in the file's own syntax. JSX: className, htmlFor, alt={expr}. Vue templates (.vue): class, \
 for, :alt="expr" for dynamic values, $t() / t() if the project translates. Plain HTML: fixed attribute values.
 - The page title lives in: Next.js metadata, Nuxt useHead() / useSeoMeta(), a single-page app's \
@@ -184,6 +188,7 @@ def build_task(location: dict, issues: list[dict], policy: dict[str, dict], note
                 lines.append("This fix changes how the page looks: keep the change as small as possible.")
         lines.append("")
     lines += facts(issues)
+    lines += parents_text(issues)
     lines.append("Fix all issues " + ("in this group" if others else "at this location")
                  + ", then reply with one short sentence.")
     return "\n".join(lines)

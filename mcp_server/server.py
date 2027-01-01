@@ -25,6 +25,7 @@ from playwright.async_api import Error as PlaywrightError
 from pydantic import Field
 
 from fixer.config import ConfigError
+from locator.landmarks import cause
 from locator.locate import locate as find_in_code
 from scanner.scan import ScanOptions, dark_mode_text, impact_rank
 from scanner.scan import scan as scan_pages
@@ -206,6 +207,9 @@ def _place(group: dict, issues: list[dict]) -> dict:
              "rules": [_advice(rule) for rule in group["rules"]],
              "themes": sorted({_theme(i) for i in issues}, reverse=True),
              "html": _cut(worst["html"], 300), "problem": _cut(worst["failure_summary"], 300)}
+    causes = list(dict.fromkeys(filter(None, map(cause, issues))))
+    if causes:
+        place["cause"] = causes[:3]
     if group["css"]:
         place["css"] = group["css"][:5]
     if src["confidence"] != "high" and src.get("alternatives"):

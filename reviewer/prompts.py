@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from fixer.contrast import facts
+from locator.landmarks import parents_text
 from fixer.prompts import EDITOR_TOOL, TOOLS as FIXER_TOOLS, _trim
 
 SEARCH_TOOL = next(t for t in FIXER_TOOLS if t.get("name") == "search_code")
@@ -83,7 +84,7 @@ def build_review_task(location: dict, issues: list[dict], diff: str, summary: st
             lines.append(f"   axe said: {_trim(' '.join(i['failure_summary'].split()), 300)}")
         if i.get("pages"):
             lines.append(f"   Pages: {', '.join(i['pages'][:3])}")
-    lines += ["", *facts(issues, before=True)]
+    lines += ["", *facts(issues, before=True), *parents_text(issues, before=True)]
     lines += [f"The fixer's own summary: {summary or '(none)'}", "",
               "The fix (already applied in the files you can view):", "```diff", diff.strip(), "```", "",
               "Review it, then call submit_review."]
