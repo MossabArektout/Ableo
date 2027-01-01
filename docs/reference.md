@@ -21,6 +21,7 @@ python -m scanner --help
 - **Reliable:** retries pages that fail to load; a broken page is logged, not fatal; works on sites with a strict CSP; checks inside iframes and shadow DOM.
 - **Merged:** the same bug on many pages (e.g. in the header) is one issue with a list of `pages` and per-page `locations`.
 - **Stable ids:** an issue gets the same `id` on every scan, so you can tell if it is gone after a fix.
+- **Dark mode:** after the normal check, each page is turned dark (`prefers-color-scheme`, `class="dark"`, `data-theme="dark"`, `data-bs-theme="dark"`) and its color rules run again. These issues have `"theme": "dark"`. If no color on the page changes, the report says "not tested", never "passed". For a site with its own theme button, use `--dark-toggle "#theme-button"`. `--no-dark` skips this check.
 
 Report (`results/scan.json`): `summary` (counts by impact and rule), `pages` (status per page), `issues` (rule, impact, WCAG criteria, html, selector, pages, help link).
 
@@ -109,7 +110,7 @@ python -m verifier results/fixes/fixes.json --repo test-site              # veri
 python -m verifier results/fixes/fixes.json --repo test-site --no-retry   # only judge, no Claude calls
 ```
 
-A fix is **verified** only if: the build passes, its issue is gone, and no new issue appeared.
+A fix is **verified** only if: the build passes, its issue is gone, and no new issue appeared, in the light theme and in dark mode if the site has one. A fix that stops dark mode from working also fails.
 
 1. Copies the project to a temp sandbox (your repo is never changed), builds and scans it: the baseline.
 2. Applies all fixes together: one build + scan. If all pass, done.
@@ -227,6 +228,8 @@ pages:
   include: ["/", "/pricing"]      # start the scan here and stay under these paths
   exclude: ["/admin"]
   max: 30
+dark_mode:
+  toggle: "#theme-button"         # only for a site with its own theme switch: the button Ableo clicks
 max_cost: 3                       # USD of Claude per run
 build:
   command: npm run build:web      # for unusual projects; still runs in the sandbox

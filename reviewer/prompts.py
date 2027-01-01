@@ -71,7 +71,8 @@ Finish by calling submit_review exactly once."""
 def build_review_task(location: dict, issues: list[dict], diff: str, summary: str) -> str:
     lines = [f"Location: {location['file']}, line {location['line']}", "", "Issues the fix must solve:"]
     for n, i in enumerate(issues, 1):
-        lines.append(f"{n}. {i['rule']} ({i.get('impact') or '?'}): {i.get('help', '')}")
+        lines.append(f"{n}. {i['rule']} ({i.get('impact') or '?'}): {i.get('help', '')}"
+                     + (" [measured in DARK mode]" if i.get("theme") == "dark" else ""))
         lines.append(f"   Element before the fix: {_trim(i.get('html', ''), 500)}")
         if i.get("failure_summary"):
             lines.append(f"   axe said: {_trim(' '.join(i['failure_summary'].split()), 300)}")

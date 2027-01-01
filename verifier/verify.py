@@ -34,6 +34,7 @@ class Check:
     build_log: str = ""
     issues: dict[str, dict] = field(default_factory=dict)  # id -> issue
     error: str | None = None  # the site could not be served or scanned
+    dark_pages: set[str] = field(default_factory=set)  # paths where dark mode was tested
 
 
 @dataclass
@@ -61,7 +62,7 @@ class Verifier:
     def __init__(self, check: Checker, originals: Callable[[str], str], located: dict, *,
                  retry_fixer: Callable[[Any, str], Any] | None = None, policy: dict | None = None,
                  max_retries: int = 2, log: Callable[[str], None] | None = None) -> None:
-        self.check = check
+        self._check = check
         self._read = originals
         self._originals: dict[str, str] = {}
         self.located = located
@@ -72,6 +73,16 @@ class Verifier:
         self.baseline: Check | None = None
         self.final_check: dict | None = None
         self._no_retry_reason: str | None = None if retry_fixer else "no Claude client"
+
+    def check(self, contents: dict[str, str]) -> Check:
+        """Build and scan. If dark mode was tested before the fix, it must be tested after it too:
+        without that, its issues would look fixed only because nobody looked."""
+        check = self._check(contents)
+        if self.baseline and check.build_ok and not check.error:
+            lost = sorted(self.baseline.dark_pages - check.dark_pages)
+            if lost:
+                check.error = f"dark mode no longer works on {', '.join(lost[:3])}"
+        return check
 
     # ------------------------------------------------------------ main flow
 
@@ -253,7 +264,7 @@ class Verifier:
                 out.append(f"The issue is still there: {_describe(target)}")
         for issue in new_issues:
             # Same rule on the same element (its HTML changed): the fix did not work.
-            same = any(t["rule"] == issue["rule"] and t.get("selector") == issue.get("selector") for t in targets)
+            same = any(_same_element(t, issue) for t in targets)
             out.append(f"{'The issue is still there (the element changed)' if same else 'New issue'}: "
                        f"{_describe(issue)}")
         return out
@@ -266,8 +277,7 @@ class Verifier:
         pairs = self._target_pairs(r)
         open_ids = [iid for iid, t in pairs if t["id"] in check.issues]
         for issue in new_issues:
-            same = [iid for iid, t in pairs
-                    if t["rule"] == issue["rule"] and t.get("selector") == issue.get("selector")]
+            same = [iid for iid, t in pairs if _same_element(t, issue)]
             if not same:
                 return None  # a really new issue: never keep
             open_ids += [i for i in same if i not in open_ids]
@@ -303,8 +313,7 @@ class Verifier:
                 continue
             orig = by_id.get(iid)
             if orig:  # same rule and same CSS selector = same element
-                match = next((b for b in base.values() if b["rule"] == orig["rule"]
-                              and b.get("selector") == orig.get("selector")), None)
+                match = next((b for b in base.values() if _same_element(b, orig)), None)
                 if match:
                     out.append((iid, match))
         return out
@@ -351,10 +360,18 @@ class _LazyOriginals(dict):
         return self.v.original(rel)
 
 
+def _same_element(a: dict, b: dict) -> bool:
+    """The same rule on the same element in the same theme. A fix for the light theme that breaks the
+    dark one made a NEW issue: it must not pass as "the old one is still there"."""
+    return (a["rule"], a.get("selector"), a.get("theme", "light")) == \
+        (b["rule"], b.get("selector"), b.get("theme", "light"))
+
+
 def _describe(issue: dict) -> str:
     html = issue.get("html", "")
     html = html if len(html) <= 160 else html[:160] + "..."
-    return f"{issue['rule']} ({issue.get('help', '')}) on {html}"
+    dark = " in DARK mode" if issue.get("theme") == "dark" else ""
+    return f"{issue['rule']}{dark} ({issue.get('help', '')}) on {html}"
 
 
 # ---------------------------------------------------------------- the real checker
@@ -379,14 +396,17 @@ class SiteChecker:
         try:
             with self.sandbox.serve() as base:
                 opts = ScanOptions(tags=self.scan_options.get("tags"),
-                                   exclude_selectors=self.scan_options.get("exclude_selectors") or [])
+                                   exclude_selectors=self.scan_options.get("exclude_selectors") or [],
+                                   dark=self.scan_options.get("dark", True),
+                                   dark_toggle=self.scan_options.get("dark_toggle"))
                 report = asyncio.run(scan([base + p for p in self.page_paths], opts))
         except SandboxError as exc:
             return Check(True, log, error=str(exc))
         failed = [p["url"] for p in report.get("pages", []) if p.get("error") and p.get("status") != 404]
         if failed:
             return Check(True, log, error=f"pages failed to load: {', '.join(failed[:3])}")
-        return Check(True, log, {i["id"]: i for i in report.get("issues", [])})
+        dark = {path for p in report["pages"] if p["dark"]["tested"] for path in page_paths({"pages": [p]})}
+        return Check(True, log, {i["id"]: i for i in report.get("issues", [])}, dark_pages=dark)
 
 
 def page_paths(scan_report: dict) -> list[str]:

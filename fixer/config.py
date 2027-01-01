@@ -10,6 +10,8 @@
       include: ["/", "/pricing", "/blog"]   # start the scan here, stay under these paths
       exclude: ["/admin", "/logout"]
       max: 30
+    dark_mode:
+      toggle: "#theme-button"         # only if class="dark" / data-theme="dark" do nothing: the button to click
     max_cost: 3                       # USD of Claude per run
     build:
       command: npm run build:web
@@ -31,7 +33,7 @@ from typing import Any
 
 CONFIG_NAMES = (".ableo.yml", ".ableo.yaml")
 _KEYS = {"rules": {"ignore", "only"}, "paths": {"ignore"}, "pages": {"include", "exclude", "max"},
-         "max_cost": None, "build": {"command", "start"}}
+         "dark_mode": {"toggle"}, "max_cost": None, "build": {"command", "start"}}
 
 
 class ConfigError(ValueError):
@@ -47,6 +49,7 @@ class Config:
     pages: list[str] = field(default_factory=list)
     exclude_pages: list[str] = field(default_factory=list)
     max_pages: int | None = None
+    dark_toggle: str | None = None  # CSS selector of the site's dark mode button
     max_cost: float | None = None
     build_command: str | None = None
     start_command: str | None = None
@@ -139,6 +142,12 @@ def parse_config(data: Any, name: str, policy: dict[str, dict]) -> Config:
         setattr(cfg, target, items)
     if "max" in pages:
         cfg.max_pages = _number(pages["max"], "pages.max", errors, int)
+    toggle = (data.get("dark_mode") or {}).get("toggle")
+    if toggle is not None:
+        if not isinstance(toggle, str) or not toggle.strip():
+            errors.append("dark_mode.toggle must be a CSS selector (text, in quotes if it starts with #)")
+        else:
+            cfg.dark_toggle = toggle.strip()
     if "max_cost" in data:
         cfg.max_cost = _number(data["max_cost"], "max_cost", errors, float)
     for key, attr in (("command", "build_command"), ("start", "start_command")):

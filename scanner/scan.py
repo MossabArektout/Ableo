@@ -21,11 +21,11 @@ import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 
 from playwright.async_api import BrowserContext, Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeout
-from playwright.async_api import async_playwright
+from playwright.async_api import Page, async_playwright
 
 from .urls import matches_any, normalize, same_origin
 
@@ -34,10 +34,18 @@ AXE_PATH = Path(__file__).parent / "vendor" / "axe.min.js"
 # Worst first. Used for sorting and for --fail-on.
 IMPACT_ORDER = ["critical", "serious", "moderate", "minor"]
 
+# The rules that depend on the theme: the only ones run again in dark mode. The others give the same
+# answer in both themes, so running them twice would report the same bug twice.
+COLOR_RULES = ["color-contrast", "color-contrast-enhanced", "link-in-text-block"]
+
 # Runs inside the page. Calls axe and sends back only the fields we need,
 # which keeps the data small on big pages.
 _RUN_AXE_JS = """
-async ({ context, options }) => {
+async ({ context, options, only }) => {
+  if (only) {
+    const others = axe.getRules().map((r) => r.ruleId).filter((id) => !only.includes(id));
+    options = { ...options, rules: Object.fromEntries(others.map((id) => [id, { enabled: false }])) };
+  }
   const result = await axe.run(context || document, options);
   const pick = (rules, kind) => rules.map((r) => ({
     kind,
@@ -62,6 +70,53 @@ async ({ context, options }) => {
 }
 """
 
+# Dark mode, step 1: remember every element's colors. Transitions are turned off first, or axe would
+# measure colors halfway between the two themes. The toggle button itself does not count as a change.
+_REMEMBER_COLORS_JS = """
+(toggle) => {
+  const style = document.createElement("style");
+  style.textContent = "*, *::before, *::after { transition: none !important; }";
+  document.documentElement.append(style);
+  const button = toggle ? document.querySelector(toggle) : null;
+  const colors = (el) => {
+    const s = getComputedStyle(el);
+    return [s.color, s.backgroundColor, s.backgroundImage, s.fill].join("|");
+  };
+  const before = new Map();
+  for (const el of document.querySelectorAll("*")) {
+    if (!button || !button.contains(el)) before.set(el, colors(el));
+  }
+  window.__ableoThemeChanged = () => {
+    for (const [el, old] of before) if (el.isConnected && colors(el) !== old) return true;
+    return false;
+  };
+}
+"""
+
+# Step 2: the usual ways a site turns dark (Tailwind and next-themes, daisyUI, Bootstrap).
+_SET_DARK_JS = """
+() => {
+  const root = document.documentElement;
+  root.classList.remove("light");
+  root.classList.add("dark");
+  root.setAttribute("data-theme", "dark");
+  root.setAttribute("data-bs-theme", "dark");
+}
+"""
+
+# Step 3: a page with "color-scheme: dark" and no background of its own gets a dark one from the browser,
+# but axe assumes white. Write the real color down so axe measures against it.
+_REAL_BACKGROUND_JS = """
+() => {
+  const empty = (el) => {
+    const s = getComputedStyle(el);
+    return s.backgroundColor === "rgba(0, 0, 0, 0)" && s.backgroundImage === "none";
+  };
+  const root = document.documentElement;
+  if (empty(root) && (!document.body || empty(document.body))) root.style.backgroundColor = "Canvas";
+}
+"""
+
 _LINKS_JS = "els => els.map(e => e.href)"
 
 
@@ -76,6 +131,12 @@ class ScanOptions:
     include_incomplete: bool = False
     # CSS selectors to skip, e.g. a cookie banner you don't own.
     exclude_selectors: list[str] = field(default_factory=list)
+
+    # Check the colors a second time in dark mode, on pages that have one.
+    dark: bool = True
+    # CSS selector of the button that turns dark mode on, for sites where the usual
+    # ways (see _SET_DARK_JS) do nothing. It is clicked instead of them.
+    dark_toggle: str | None = None
 
     # Crawling: follow links on the same site, starting from the given URLs.
     crawl: bool = False
@@ -155,12 +216,17 @@ async def scan(
 
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(headless=not opts.headed)
-        context = await browser.new_context(
-            viewport={"width": opts.viewport_width, "height": opts.viewport_height},
-            bypass_csp=True,  # lets us inject axe on sites with a strict CSP
-            ignore_https_errors=opts.ignore_https_errors,
-            reduced_motion="reduce",  # no half-finished animations during checks
-        )
+
+        async def new_context() -> BrowserContext:
+            return await browser.new_context(
+                viewport={"width": opts.viewport_width, "height": opts.viewport_height},
+                bypass_csp=True,  # lets us inject axe on sites with a strict CSP
+                ignore_https_errors=opts.ignore_https_errors,
+                reduced_motion="reduce",  # no half-finished animations during checks
+                color_scheme="light",  # the first check; dark mode comes after it
+            )
+
+        context = await new_context()
 
         async def worker() -> None:
             nonlocal axe_version
@@ -168,7 +234,9 @@ async def scan(
                 url = await queue.get()
                 try:
                     report, raw, links = await _scan_page_with_retries(
-                        context, url, opts, axe_source
+                        # A theme button saves its choice in the browser, which would turn the next
+                        # pages dark before their first check: give each page its own storage.
+                        new_context if opts.dark_toggle else context, url, opts, axe_source
                     )
                     final = report["final_url"]
                     if report["ok"] and final != url and final in scanned_final:
@@ -180,6 +248,8 @@ async def scan(
                     if raw is not None:
                         axe_version = axe_version or raw["axe_version"]
                         _merge(issues, raw, final, opts.include_incomplete)
+                        if raw.get("dark"):
+                            _merge(issues, raw["dark"], final, opts.include_incomplete, theme="dark")
                     pages.append(report)
                     if opts.crawl and links:
                         enqueue_links(links, final)
@@ -210,16 +280,21 @@ async def scan(
 
 
 async def _scan_page_with_retries(
-    context: BrowserContext, url: str, opts: ScanOptions, axe_source: str
+    context: BrowserContext | Callable[[], Awaitable[BrowserContext]], url: str, opts: ScanOptions, axe_source: str
 ) -> tuple[dict[str, Any], dict[str, Any] | None, list[str]]:
     attempts = 1 + max(0, opts.retries)
     last: tuple[dict[str, Any], dict[str, Any] | None, list[str]] | None = None
     for attempt in range(1, attempts + 1):
-        last = await _scan_page(context, url, opts, axe_source)
+        own = await context() if callable(context) else None
+        try:
+            last = await _scan_page(own or context, url, opts, axe_source)
+        finally:
+            if own:
+                await own.close()
         report = last[0]
         report["attempts"] = attempt
         # Only retry load problems. An HTTP 404 or an axe error won't fix itself.
-        if report["ok"] or not report.get("retryable"):
+        if not report.get("retryable"):
             break
     assert last is not None
     last[0].pop("retryable", None)
@@ -311,18 +386,67 @@ async def _scan_page(
                 links,
             )
 
+        # 4. The colors again, in dark mode. Last, because it changes the page.
+        dark, raw["dark"], dark_failed = await _scan_dark(page, opts, axe_context, axe_options)
+
+        both = [raw, raw["dark"]] if raw["dark"] else [raw]
         counts = {
-            "violations": sum(len(r["nodes"]) for r in raw["violations"]),
+            "violations": sum(len(r["nodes"]) for one in both for r in one["violations"]),
             # With resultTypes, axe still returns a sample of other results, so
             # only count "needs review" when it was asked for.
-            "incomplete": sum(len(r["nodes"]) for r in raw["incomplete"])
+            "incomplete": sum(len(r["nodes"]) for one in both for r in one["incomplete"])
             if opts.include_incomplete else 0,
         }
-        report = _page_report(url, final_url=final_url, status=status, title=title,
-                              ok=True, seconds=time.monotonic() - t0, counts=counts)
+        report = _page_report(url, final_url=final_url, status=status, title=title, ok=True,
+                              retryable=dark_failed, seconds=time.monotonic() - t0, counts=counts, dark=dark)
         return report, raw, links
     finally:
         await page.close()
+
+
+async def _scan_dark(
+    page: Page, opts: ScanOptions, axe_context: dict | None, axe_options: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any] | None, bool]:
+    """Turn the open page dark and check its colors again.
+
+    Returns (status for the report, axe's results, worth a retry). If the page does not change, it was
+    NOT tested: saying it passed would be a claim we can't make.
+    """
+    def not_tested(reason: str, retry: bool = False) -> tuple[dict[str, Any], None, bool]:
+        return {"tested": False, "reason": reason}, None, retry
+
+    if not opts.dark:
+        return not_tested("turned off")
+    toggle = opts.dark_toggle
+    try:
+        if toggle:
+            try:
+                await page.wait_for_selector(toggle, state="attached", timeout=opts.settle_timeout_s * 1000)
+            except PlaywrightTimeout:
+                return not_tested(f"no element matches the toggle {toggle!r}")
+        await page.evaluate(_REMEMBER_COLORS_JS, toggle)
+        if toggle:
+            # Not a mouse click: the pointer would stay on the button and show its hover colors.
+            await page.eval_on_selector(toggle, "el => el.click()")
+        else:
+            await page.emulate_media(color_scheme="dark")
+            await page.evaluate(_SET_DARK_JS)
+        try:
+            await page.wait_for_function("() => window.__ableoThemeChanged()", polling=100,
+                                         timeout=2000 if toggle else 500)
+        except PlaywrightTimeout:
+            return not_tested("the page did not change")
+        await page.wait_for_timeout(150)  # let the rest of the page follow
+        await page.evaluate(_REAL_BACKGROUND_JS)
+        raw = await asyncio.wait_for(
+            page.evaluate(_RUN_AXE_JS, {"context": axe_context, "options": axe_options, "only": COLOR_RULES}),
+            timeout=opts.axe_timeout_s,
+        )
+    except asyncio.TimeoutError:
+        return not_tested(f"axe did not finish in {opts.axe_timeout_s:.0f}s")
+    except PlaywrightError as exc:
+        return not_tested(f"error: {_short(exc)}", retry=True)
+    return {"tested": True, "reason": None}, raw, False
 
 
 def _merge(
@@ -330,6 +454,7 @@ def _merge(
     raw: dict[str, Any],
     page_url: str,
     include_incomplete: bool,
+    theme: str = "light",
 ) -> None:
     """Add one page's results. The same element on many pages = one issue.
 
@@ -346,12 +471,13 @@ def _merge(
             selector = selector_text(node["target"])
             copy = copies.get(node["html"], 0)
             copies[node["html"]] = copy + 1
-            issue_id = issue_key(rule["kind"], rule["rule"], node["html"], copy)
+            issue_id = issue_key(rule["kind"], rule["rule"], node["html"], copy, theme)
             issue = issues.get(issue_id)
             if issue is None:
                 issue = issues[issue_id] = {
                     "id": issue_id,
                     "kind": rule["kind"],
+                    "theme": theme,
                     "rule": rule["rule"],
                     "impact": node.get("impact") or rule.get("impact"),
                     "help": rule["help"],
@@ -374,11 +500,12 @@ def _merge(
                 )
 
 
-def issue_key(kind: str, rule: str, html: str, copy: int = 0) -> str:
+def issue_key(kind: str, rule: str, html: str, copy: int = 0, theme: str = "light") -> str:
     """A stable id for an issue. The same bug gets the same id on every scan,
     which lets the verifier check if a bug is gone after a fix.
-    `copy` = which identical element on the page this is (0 = first)."""
-    text = "\x1f".join([kind, rule, html, str(copy)])
+    `copy` = which identical element on the page this is (0 = first).
+    An element can fail in both themes: those are two issues, as one can be fixed without the other."""
+    text = "\x1f".join([kind, rule, html, str(copy)] + ([theme] if theme != "light" else []))
     return hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
 
 
@@ -431,7 +558,7 @@ def _build_report(
     issue_list = sorted(
         issues.values(),
         key=lambda i: (i["kind"] != "violation", impact_rank(i["impact"]),
-                       i["rule"], i["pages"][0], i["selector"]),
+                       i["rule"], i["pages"][0], i["selector"], i["theme"] == "dark"),
     )
     pages.sort(key=lambda p: p["url"])
 
@@ -457,6 +584,10 @@ def _build_report(
             "issues": len(violations),
             "instances": sum(len(i["pages"]) for i in violations),
             "needs_review": sum(1 for i in issue_list if i["kind"] == "incomplete"),
+            "dark_mode": {
+                "pages_tested": sum(1 for p in pages if p["ok"] and p["dark"]["tested"]),
+                "issues": sum(1 for i in violations if i["theme"] == "dark"),  # also counted in "issues"
+            },
             "by_impact": dict(sorted(by_impact.items(), key=lambda kv: impact_rank(kv[0]))),
             "by_rule": dict(sorted(by_rule.items(), key=lambda kv: (-kv[1], kv[0]))),
         },
@@ -476,6 +607,7 @@ def _page_report(
     retryable: bool = False,
     seconds: float = 0.0,
     counts: dict[str, int] | None = None,
+    dark: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "url": url,
@@ -487,8 +619,20 @@ def _page_report(
         "retryable": retryable,
         "violations": (counts or {}).get("violations", 0),
         "incomplete": (counts or {}).get("incomplete", 0),
+        "dark": dark or {"tested": False, "reason": "the page was not scanned"},
         "duration_s": round(seconds, 2),
     }
+
+
+def dark_mode_text(report: dict[str, Any]) -> str:
+    """One honest line about dark mode, for the command line and the pull request."""
+    pages = [p for p in report.get("pages", []) if p.get("ok")]
+    tested = [p for p in pages if (p.get("dark") or {}).get("tested")]
+    if pages and len(tested) == len(pages):
+        return "tested on every page"
+    reasons = sorted({(p.get("dark") or {}).get("reason") or "older scan" for p in pages if p not in tested})
+    why = f" ({'; '.join(reasons[:3])})" if reasons else ""
+    return f"tested on {len(tested)} of {len(pages)} pages{why}" if tested else f"not tested{why}"
 
 
 async def _safe_title(page: Any) -> str | None:

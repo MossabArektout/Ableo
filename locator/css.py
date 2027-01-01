@@ -217,7 +217,13 @@ def _compound_matches(compound: str, tag: str, classes: set[str], el_id: str | N
 def find_color_decl(rules: list[Rule], tag: str, classes: set[str], el_id: str | None,
                     fg: str | None, bg: str | None, prefer_files: set[str]) -> dict | None:
     best: tuple[float, Rule, Decl, str] | None = None
-    variables = {d.prop: (r, d) for r in rules for d in r.decls if d.prop.startswith("--")}
+    variables: dict[str, tuple[Rule, Decl]] = {}
+    for r in rules:
+        for d in r.decls:
+            # A variable often has one value per theme (:root and .dark): keep the one axe measured.
+            if d.prop.startswith("--") and not (d.prop in variables
+                                                and has_color({fg, bg}, variables[d.prop][1].value)):
+                variables[d.prop] = (r, d)
     for rule in rules:
         match = max((_compound_matches(_last_compound(s), tag, classes, el_id)
                      for s in rule.selector.split(",")), default=0)

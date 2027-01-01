@@ -6,6 +6,8 @@ import re
 from collections import Counter
 from urllib.parse import urlsplit
 
+from scanner.scan import dark_mode_text
+
 
 def pr_title(n_fixed: int) -> str:
     return f"Accessibility: fix {n_fixed} issue{'s' if n_fixed != 1 else ''} (verified by Ableo)"
@@ -50,6 +52,7 @@ def pr_body(verify_report: dict, located: dict, scan: dict, fixer: dict) -> str:
         "",
         "| | |",
         "|---|---|",
+        f"| Dark mode | {dark_mode_text(scan)} |",
         f"| Fixed and verified | {len(verified)} change(s), {_n_issues(verified)} issue(s) |",
         *([f"| Partly fixed (some issues still open) | {len(partly)} change(s), "
             f"{sum(len(r['open_issue_ids']) for r in partly)} issue(s) open |"] if partly else []),
@@ -123,7 +126,8 @@ def _fix_section(n: int, r: dict, issues: dict) -> list[str]:
     out = [head, ""]
     for i in its[:3]:
         where = ", ".join(f"`{urlsplit(p).path or '/'}`" for p in i.get("pages", [])[:3])
-        out.append(f"- **Problem:** {i.get('help', '')}. Element: `{_code(i.get('html', ''))}` on {where}")
+        dark = " (in dark mode)" if i.get("theme") == "dark" else ""
+        out.append(f"- **Problem:** {i.get('help', '')}{dark}. Element: `{_code(i.get('html', ''))}` on {where}")
     if len(its) > 3:
         out.append(f"- ...and {len(its) - 3} more instance(s) of the same code")
     if r.get("summary"):
@@ -143,7 +147,8 @@ def _fix_section(n: int, r: dict, issues: dict) -> list[str]:
                    f"**{len(r['open_issue_ids'])} still open** (not counted as fixed):")
         for i in still[:3]:
             where = ", ".join(f"`{urlsplit(p).path or '/'}`" for p in i.get("pages", [])[:3])
-            out.append(f"  - {i.get('rule', '')}: `{_code(i.get('html', ''))}` on {where}")
+            dark = " (dark mode)" if i.get("theme") == "dark" else ""
+            out.append(f"  - {i.get('rule', '')}{dark}: `{_code(i.get('html', ''))}` on {where}")
         if len(r["open_issue_ids"]) > 3:
             out.append(f"  - ...and {len(r['open_issue_ids']) - 3} more")
     else:

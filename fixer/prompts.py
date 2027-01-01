@@ -90,6 +90,8 @@ the information only exists there (e.g. which icon a shared Button shows).
 - For color problems, change the color the locator points at to the closest color that passes \
 (4.5:1 for normal text, 3:1 for large text), keeping the hue. If the color is a shared variable, \
 only change it if every use of it is text on a similar background; otherwise change this rule.
+- Colors are checked in the light theme and, if the site has one, in the dark theme. A color fix for \
+one theme must not break the other: if the same color is used in both, give each theme its own.
 - Write in the file's own syntax. JSX: className, htmlFor, alt={expr}. Vue templates (.vue): class, \
 for, :alt="expr" for dynamic values, $t() / t() if the project translates. Plain HTML: fixed attribute values.
 - The page title lives in: Next.js metadata, Nuxt useHead() / useSeoMeta(), a single-page app's \
@@ -126,6 +128,9 @@ def build_task(location: dict, issues: list[dict], policy: dict[str, dict], note
         lines.append(f"Element in the browser: {_trim(issue.get('html', ''), 600)}")
         if issue.get("failure_summary"):
             lines.append(f"axe says: {_trim(issue['failure_summary'], 500)}")
+        if issue.get("theme") == "dark":
+            lines.append("Theme: measured in DARK mode. Change the dark color "
+                         "(a dark: class, or the dark theme's rule or variable) and keep the light one.")
         pages = issue.get("pages", [])
         if pages:
             lines.append(f"Pages: {', '.join(pages[:5])}" + (f" (+{len(pages) - 5} more)" if len(pages) > 5 else ""))

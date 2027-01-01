@@ -14,7 +14,7 @@ import json
 import sys
 from pathlib import Path
 
-from .scan import IMPACT_ORDER, ScanOptions, impact_rank, scan
+from .scan import IMPACT_ORDER, ScanOptions, dark_mode_text, impact_rank, scan
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -34,6 +34,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="also report 'needs review' results")
     g.add_argument("--exclude-selector", action="append", default=[], metavar="CSS",
                    help="skip this part of the page (repeatable), e.g. '#cookie-banner'")
+    g.add_argument("--no-dark", action="store_true", help="don't check the colors again in dark mode")
+    g.add_argument("--dark-toggle", metavar="CSS",
+                   help="button that turns dark mode on, e.g. '#theme-button' (default: the usual ways, "
+                        "such as class=\"dark\")")
 
     g = p.add_argument_group("crawling")
     g.add_argument("--crawl", action="store_true",
@@ -91,6 +95,8 @@ def main(argv: list[str] | None = None) -> int:
         tags=[t.strip() for t in args.tags.split(",") if t.strip()] if args.tags else None,
         include_incomplete=args.include_incomplete,
         exclude_selectors=args.exclude_selector,
+        dark=not args.no_dark,
+        dark_toggle=args.dark_toggle,
         crawl=args.crawl,
         max_pages=args.max_pages,
         include_paths=args.include_path,
@@ -148,6 +154,8 @@ def print_summary(report: dict, out: Path) -> None:
           f"{s['pages_scanned']} page(s) scanned, {s['pages_failed']} failed  |  "
           f"{report['duration_s']}s")
     print(f"{s['issues']} unique issue(s), {s['instances']} instance(s) across pages")
+    found = f", {s['dark_mode']['issues']} issue(s)" if s["dark_mode"]["pages_tested"] else ""
+    print(f"Dark mode: {dark_mode_text(report)}{found}")
     if s["by_impact"]:
         print("By impact: " + ", ".join(f"{k} {v}" for k, v in s["by_impact"].items()))
     if s["by_rule"]:

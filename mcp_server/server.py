@@ -26,7 +26,7 @@ from pydantic import Field
 
 from fixer.config import ConfigError
 from locator.locate import locate as find_in_code
-from scanner.scan import ScanOptions, impact_rank
+from scanner.scan import ScanOptions, dark_mode_text, impact_rank
 from scanner.scan import scan as scan_pages
 
 RULES = {r["rule"]: r for r in json.loads(
@@ -59,6 +59,7 @@ async def scan(
     s = report["summary"]
     return {"scan_id": _remember(report), "pages_scanned": s["pages_scanned"],
             "pages_failed": [{"url": p["url"], "error": p["error"]} for p in report["pages"] if not p["ok"]][:5],
+            "dark_mode": dark_mode_text(report),
             "issues_total": s["issues"], "by_impact": s["by_impact"], "by_rule": s["by_rule"],
             "issues": [_brief(i) for i in report["issues"][:limit]]}
 
@@ -109,7 +110,7 @@ async def verify(
     after = await _run_scan(urls, ScanOptions(**{**before["options"], "crawl": False}))
     result = compare(before, after)
     return {"all_clear": not any(result[k] for k in ("still_open", "changed_but_still_failing", "new", "not_checked")),
-            "fixed": len(result["fixed"]),
+            "fixed": len(result["fixed"]), "dark_mode": dark_mode_text(after),
             **{f"{k}_total": len(result[k]) for k in ("still_open", "changed_but_still_failing", "new", "not_checked")},
             **{k: [_brief(i) for i in result[k][:limit]] for k in ("still_open", "changed_but_still_failing", "new")},
             "next_scan_id": _remember(after)}
@@ -122,21 +123,23 @@ def compare(before: dict, after: dict) -> dict[str, list[dict]]:
     """An issue's id comes from its rule and HTML. So if an edit changes the element but not the
     problem, the old id is gone and a new one appears: that must not count as fixed."""
     old, now = {i["id"]: i for i in before["issues"]}, {i["id"]: i for i in after["issues"]}
-    checked = {p["final_url"] for p in after["pages"] if p["ok"]}
+    checked = {"light": {p["final_url"] for p in after["pages"] if p["ok"]}}
+    checked["dark"] = {p["final_url"] for p in after["pages"] if p["ok"] and (p.get("dark") or {}).get("tested")}
     out: dict[str, list[dict]] = {"fixed": [], "still_open": [], "changed_but_still_failing": [], "new": [],
                                   "not_checked": []}
     gone = []
     for issue in old.values():
         if issue["id"] in now:
             out["still_open"].append(now[issue["id"]])
-        elif set(issue["pages"]) <= checked:
+        elif set(issue["pages"]) <= checked[_theme(issue)]:
             gone.append(issue)
-        else:  # its page did not load this time: we don't know
+        else:  # its page did not load (or did not turn dark) this time: we don't know
             out["not_checked"].append(issue)
     for issue in now.values():
         if issue["id"] in old:
             continue
-        same = next((g for g in gone if g["rule"] == issue["rule"] and set(g["pages"]) & set(issue["pages"])), None)
+        same = next((g for g in gone if g["rule"] == issue["rule"]
+                     and _theme(g) == _theme(issue) and set(g["pages"]) & set(issue["pages"])), None)
         if same:
             gone.remove(same)
             out["changed_but_still_failing"].append(issue)
@@ -144,6 +147,10 @@ def compare(before: dict, after: dict) -> dict[str, list[dict]]:
             out["new"].append(issue)
     out["fixed"] = gone
     return out
+
+
+def _theme(issue: dict) -> str:
+    return issue.get("theme", "light")
 
 
 async def _run_scan(urls: list[str], options: ScanOptions) -> dict:
@@ -183,7 +190,7 @@ def _cut(text: str | None, n: int) -> str:
 
 def _brief(issue: dict) -> dict:
     """Short on purpose: everything returned takes room in the AI's context."""
-    return {"rule": issue["rule"], "impact": issue["impact"], "help": issue["help"], "wcag": issue["wcag"],
+    return {"rule": issue["rule"], "theme": _theme(issue), "impact": issue["impact"], "help": issue["help"], "wcag": issue["wcag"],
             "html": _cut(issue["html"], 300), "problem": _cut(issue["failure_summary"], 300),
             "pages": issue["pages"][:3], "pages_total": len(issue["pages"])}
 
@@ -197,6 +204,7 @@ def _place(group: dict, issues: list[dict]) -> dict:
     place = {"file": group["file"], "line": group["line"], "confidence": src["confidence"],
              "impact": worst["impact"], "issues": len(issues), "code": _cut(src.get("snippet"), 300),
              "rules": [_advice(rule) for rule in group["rules"]],
+             "themes": sorted({_theme(i) for i in issues}, reverse=True),
              "html": _cut(worst["html"], 300), "problem": _cut(worst["failure_summary"], 300)}
     if group["css"]:
         place["css"] = group["css"][:5]

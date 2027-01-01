@@ -112,6 +112,7 @@ def scan(state: RunState) -> dict:
         starts = [url + p for p in config.pages] or [url]
         limits = [a for p in config.pages if p != "/" for a in ("--include-path", p)]
         limits += [a for p in config.exclude_pages for a in ("--exclude-path", p)]
+        limits += [f"--dark-toggle={config.dark_toggle}"] if config.dark_toggle else []
         run("scanner", [*starts, "--crawl", "--max-pages", str(state["max_pages"]), *limits,
                         "--out", str(results / "scan.json")])
     _rewrite_urls(results / "scan.json", url)
@@ -269,6 +270,8 @@ def _describe(config, max_cost: float | None, max_pages: int) -> str:
         parts.append("ignore paths " + ", ".join(config.ignore_paths))
     if config.pages or config.exclude_pages:
         parts.append(f"pages {config.pages or ['/']}" + (f" minus {config.exclude_pages}" if config.exclude_pages else ""))
+    if config.dark_toggle:
+        parts.append(f"dark mode button {config.dark_toggle}")
     parts.append(f"max {max_pages} pages, budget " + (f"${max_cost:.2f}" if max_cost else "no limit"))
     if config.build_command or config.start_command:
         parts.append(f"build {config.build_command or '(default)'}, start {config.start_command or '(default)'}")

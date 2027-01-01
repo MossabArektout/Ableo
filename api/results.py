@@ -57,7 +57,8 @@ def run_results(dirs: RunDirs) -> dict[str, Any]:
         out["pages"] = {"scanned": s.get("pages_scanned", 0), "failed": s.get("pages_failed", 0),
                         "paths": [_path(p.get("url", "")) for p in pages if p.get("ok")][:100]}
         out["issues"] = {"found": s.get("issues", 0), "instances": s.get("instances", 0),
-                         "by_impact": s.get("by_impact", {}), "by_rule": s.get("by_rule", {})}
+                         "by_impact": s.get("by_impact", {}), "by_rule": s.get("by_rule", {}),
+                         "dark_mode": s.get("dark_mode")}
     if located and out["issues"] is not None:
         loc = located.get("locator", {})
         out["issues"].update(located=loc.get("found"), not_located=loc.get("not_found"),
@@ -99,7 +100,7 @@ def run_issues(dirs: RunDirs) -> list[dict[str, Any]]:
         else:
             what = "open"
         out.append({
-            "id": i["id"], "rule": i.get("rule"), "impact": i.get("impact"), "help": i.get("help"),
+            "id": i["id"], "rule": i.get("rule"), "theme": i.get("theme", "light"), "impact": i.get("impact"), "help": i.get("help"),
             "pages": [_path(p) for p in i.get("pages", [])],
             "html": (i.get("html") or "")[:300],
             "file": src.get("file") if src.get("status") == "found" else None,
