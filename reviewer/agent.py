@@ -14,6 +14,7 @@ from typing import Any, Callable
 from fixer.agent import (DEFAULT_EFFORT, DEFAULT_MODEL, FALLBACK_BETA, MAX_TOKENS, FixResult, Task,
                          Usage, _is_auth_error, _short_input)
 from fixer.budget import BUDGET
+from fixer.contrast import check_contrast
 from fixer.prompts import EDITOR_TOOL
 from fixer.workspace import ToolError, Workspace
 from verifier.patch import PatchError, apply_all
@@ -126,6 +127,8 @@ class Reviewer:
                 return ws.editor(args), False
             if name == "search_code":
                 return ws.search_code(args["query"], bool(args.get("regex")), args.get("path_glob")), False
+            if name == "check_contrast":  # variables are read from the files WITH the fix
+                return check_contrast(args, ws), False
             return f"Unknown tool: {name}", True
         except ToolError as exc:
             return f"Error: {exc}", True

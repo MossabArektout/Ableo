@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from .contrast import facts
+
 EDITOR_TOOL = "str_replace_based_edit_tool"
 
 # 1. Anthropic's predefined text editor tool: declared by type + name only (no
 #    schema). Claude is trained on it, so it views and edits files reliably.
 #    Our code behind it (workspace.py) keeps the edits safe and in memory.
-# 2. Two Ableo tools with our own schemas. strict=True: the API guarantees
+# 2. Three Ableo tools with our own schemas. strict=True: the API guarantees
 #    Claude's inputs match them.
 TOOLS: list[dict[str, Any]] = [
     {"type": "text_editor_20250728", "name": EDITOR_TOOL, "max_characters": 30000},
@@ -31,6 +33,30 @@ TOOLS: list[dict[str, Any]] = [
                 "path_glob": {"anyOf": [{"type": "string"}, {"type": "null"}], "description": "Only search paths matching this glob, e.g. components/*. null = all."},
             },
             "required": ["query", "regex", "path_glob"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "check_contrast",
+        "description": (
+            "Compute the exact WCAG contrast ratio of a text color on one or more backgrounds, with the same "
+            "math as axe. If it is too low, it also returns the closest color that passes on ALL the "
+            "backgrounds. Call it for every color you choose or judge, never estimate a ratio. Colors can be "
+            "#hex, rgb(), hsl(), oklch(), a basic CSS name, a CSS variable of this repo (--primary or var(--primary)) or a "
+            "Tailwind color or class (pink-600, text-pink-600/80). If the element or a parent has an opacity, "
+            "include it in the text color: rgb(51 51 51 / 0.6)."
+        ),
+        "strict": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "text_color": {"type": "string", "description": "The color of the text."},
+                "backgrounds": {"type": "array", "items": {"type": "string"},
+                                "description": "Every background this text appears on (see the measured ones in the task)."},
+                "required_ratio": {"type": "number", "enum": [3, 4.5, 7],
+                                   "description": "The ratio axe expects, given in the task."},
+            },
+            "required": ["text_color", "backgrounds", "required_ratio"],
             "additionalProperties": False,
         },
     },
@@ -90,6 +116,8 @@ the information only exists there (e.g. which icon a shared Button shows).
 - For color problems, change the color the locator points at to the closest color that passes \
 (4.5:1 for normal text, 3:1 for large text), keeping the hue. If the color is a shared variable, \
 only change it if every use of it is text on a similar background; otherwise change this rule.
+- Never estimate a contrast ratio. The task lists the exact ratios and the closest color that passes; \
+check any other color with check_contrast, on every background the task lists for it, before you finish.
 - Colors are checked in the light theme and, if the site has one, in the dark theme. A color fix for \
 one theme must not break the other: if the same color is used in both, give each theme its own.
 - Write in the file's own syntax. JSX: className, htmlFor, alt={expr}. Vue templates (.vue): class, \
@@ -155,6 +183,7 @@ def build_task(location: dict, issues: list[dict], policy: dict[str, dict], note
             if rule.get("review"):
                 lines.append("This fix changes how the page looks: keep the change as small as possible.")
         lines.append("")
+    lines += facts(issues)
     lines.append("Fix all issues " + ("in this group" if others else "at this location")
                  + ", then reply with one short sentence.")
     return "\n".join(lines)

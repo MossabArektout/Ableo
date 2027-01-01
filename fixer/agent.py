@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .budget import BUDGET
+from .contrast import check_contrast
 from .prompts import EDITOR_TOOL, SYSTEM_PROMPT, TOOLS, build_task
 from .workspace import ToolError, Workspace
 
@@ -269,6 +270,8 @@ class Fixer:
                 return self.ws.editor(args), False
             if name == "search_code":
                 return self.ws.search_code(args["query"], bool(args.get("regex")), args.get("path_glob")), False
+            if name == "check_contrast":
+                return check_contrast(args, self.ws), False
             if name == "flag_issue":
                 return "Flagged. Finish with one short sentence.", False
             return f"Unknown tool: {name}", True

@@ -145,16 +145,22 @@ _OKLCH = re.compile(r"oklch\(\s*([\d.]+)(%?)\s+([\d.]+)\s+([\d.]+)")
 
 def _oklch_to_hex(l: str, pct: str, c: str, h: str) -> str:
     """oklch(0.656 0.241 354.3) -> "#f6339a" (Tailwind v4 colors), clipped to sRGB like browsers show it."""
-    L = float(l) / (100 if pct else 1)
-    a = float(c) * math.cos(math.radians(float(h)))
-    b = float(c) * math.sin(math.radians(float(h)))
+    return linear_to_hex(oklch_to_linear(float(l) / (100 if pct else 1), float(c), float(h)))
+
+
+def oklch_to_linear(L: float, c: float, h: float) -> tuple[float, float, float]:
+    """Linear-light red, green, blue. Outside 0..1 = a color the screen (sRGB) can't show."""
+    a = c * math.cos(math.radians(h))
+    b = c * math.sin(math.radians(h))
     l_ = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3
     m_ = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3
     s_ = (L - 0.0894841775 * a - 1.2914855480 * b) ** 3
-    rgb = (4.0767416621 * l_ - 3.3077115913 * m_ + 0.2309699292 * s_,
-           -1.2684380046 * l_ + 2.6097574011 * m_ - 0.3413193965 * s_,
-           -0.0041960863 * l_ - 0.7034186147 * m_ + 1.7076147010 * s_)
+    return (4.0767416621 * l_ - 3.3077115913 * m_ + 0.2309699292 * s_,
+            -1.2684380046 * l_ + 2.6097574011 * m_ - 0.3413193965 * s_,
+            -0.0041960863 * l_ - 0.7034186147 * m_ + 1.7076147010 * s_)
 
+
+def linear_to_hex(rgb: tuple[float, float, float]) -> str:
     def channel(x: float) -> int:
         x = min(1.0, max(0.0, x))
         x = 12.92 * x if x <= 0.0031308 else 1.055 * x ** (1 / 2.4) - 0.055
@@ -179,6 +185,27 @@ def axe_colors(failure_summary: str) -> tuple[str | None, str | None]:
     bg = re.search(r"background color:\s*(#[0-9a-fA-F]{3,8})", failure_summary)
     norm = lambda m: next(iter(colors_in(m.group(1))), None) if m else None  # noqa: E731
     return norm(fg), norm(bg)
+
+
+def measured(issue: dict) -> tuple[str, str, float] | None:
+    """What axe measured for a contrast issue: (text color, background, ratio it needs)."""
+    summary = issue.get("failure_summary") or ""
+    fg, bg = axe_colors(summary)
+    need = re.search(r"[Ee]xpected contrast ratio of ([\d.]+):1", summary)
+    return (fg, bg, float(need.group(1))) if fg and bg and need else None
+
+
+def note_shared_colors(issues: list[dict]) -> None:
+    """Add "same_color_on" to each contrast issue: every background where its text color fails, on the whole
+    site. Each fixer sees only its own issues, but changing a shared color changes all of these places."""
+    places: dict[tuple, list[str]] = {}
+    found = [(i, m) for i in issues if (m := measured(i))]
+    for issue, (fg, bg, need) in found:
+        backs = places.setdefault((issue.get("theme", "light"), fg, need), [])
+        if bg not in backs:
+            backs.append(bg)
+    for issue, (fg, _, need) in found:
+        issue["same_color_on"] = places[(issue.get("theme", "light"), fg, need)][:20]
 
 
 # ---------------------------------------------------------------- matching

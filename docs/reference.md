@@ -93,7 +93,8 @@ python -m fixer results/located.json --repo test-site --family name      # fix o
 python -m fixer results/located.json --repo test-site --limit 3          # try it cheaply
 ```
 
-- **Tools Claude can call:** Anthropic's predefined **text editor** tool (`view`, `str_replace`, `insert`, `create`), plus two Ableo tools: `search_code` and `flag_issue` (only when the code truly can't fix it). Predefined tools are used wherever one fits, because Claude is trained on them.
+- **Tools Claude can call:** Anthropic's predefined **text editor** tool (`view`, `str_replace`, `insert`, `create`), plus three Ableo tools: `search_code`, `check_contrast` and `flag_issue` (only when the code truly can't fix it). Predefined tools are used wherever one fits, because Claude is trained on them.
+- **Exact contrast** (`fixer/contrast.py`): code computes the WCAG ratios, not Claude. The task lists the measured backgrounds and the closest color that passes on all of them. The `check_contrast` tool (Fixer and Reviewer) checks any other color: hex, `rgb()`, `hsl()`, `oklch()`, CSS variables of the repo and Tailwind 3 / 4 colors. A color it can't read for sure (e.g. a variable with a different value per theme) is an error, never a guess.
 - **Safe:** tools only read source files inside the repo (never `.env` or keys) and write to an in-memory copy. **The repo is never changed**; the output is a diff.
 - **Input per task:** the issue, its location and confidence from the locator, and the fix strategy from `fixer/rules.json`.
 - **Output** (`results/fixes/`): `fixes.json` (status per location: fixed / flagged / failed, summary, tool calls, tokens, cost), one `.patch` per fix, and `all.patch`.
@@ -160,7 +161,7 @@ python -m reviewer results/fixes/fixes.json --repo test-site --dry-run   # see i
 python -m reviewer results/fixes/fixes.json --repo test-site             # -> results/fixes/reviewed.json
 ```
 
-- **Tools:** Anthropic's text editor in **read-only** mode (`view` only, enforced in code), `search_code`,
+- **Tools:** Anthropic's text editor in **read-only** mode (`view` only, enforced in code), `search_code`, `check_contrast`,
   and `submit_review` (approve / reject + reason + suggestion). It sees the files with the fix applied.
 - **Rejected fix:** goes back to the Fixer with the reason and suggestion, max 2 rounds. Still rejected: not in the PR.
 - The Verifier's retries are reviewed too. The PR shows the verdict for each fix.

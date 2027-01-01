@@ -181,7 +181,7 @@ class AgentTests(unittest.TestCase):
         first = client.requests[0]
         self.assertEqual(first["model"], "claude-opus-5-5")
         self.assertEqual({t["name"] for t in first["tools"]},
-                         {"str_replace_based_edit_tool", "search_code", "flag_issue"})
+                         {"str_replace_based_edit_tool", "search_code", "check_contrast", "flag_issue"})
         editor = next(t for t in first["tools"] if t["name"] == "str_replace_based_edit_tool")
         self.assertEqual(editor["type"], "text_editor_20250728")  # predefined: no input_schema
         self.assertNotIn("input_schema", editor)

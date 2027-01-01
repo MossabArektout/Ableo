@@ -46,7 +46,7 @@ class ReviewerTests(unittest.TestCase):
         self.assertEqual(r.verdict, "approve")
         req = client.requests[0]
         self.assertEqual({t["name"] for t in req["tools"]},
-                         {"str_replace_based_edit_tool", "search_code", "submit_review"})
+                         {"str_replace_based_edit_tool", "search_code", "check_contrast", "submit_review"})
         self.assertIn('alt=""', req["messages"][0]["content"])  # the diff is in the task
         viewed = client.requests[1]["messages"][-1]["content"][0]["content"]
         self.assertIn('alt=""', viewed)  # the reviewer sees the file WITH the fix

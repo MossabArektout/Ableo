@@ -4,14 +4,17 @@ from __future__ import annotations
 
 from typing import Any
 
+from fixer.contrast import facts
 from fixer.prompts import EDITOR_TOOL, TOOLS as FIXER_TOOLS, _trim
 
 SEARCH_TOOL = next(t for t in FIXER_TOOLS if t.get("name") == "search_code")
+CONTRAST_TOOL = next(t for t in FIXER_TOOLS if t.get("name") == "check_contrast")
 
 TOOLS: list[dict[str, Any]] = [
     # Anthropic's predefined text editor: the Reviewer may only use `view` (enforced in code).
     {"type": "text_editor_20250728", "name": EDITOR_TOOL, "max_characters": 30000},
     SEARCH_TOOL,
+    CONTRAST_TOOL,
     {
         "name": "submit_review",
         "description": (
@@ -42,7 +45,7 @@ that the build passes and that axe no longer reports the issue. Your job is what
 cannot see: is this a GOOD fix that a careful accessibility engineer would merge?
 
 The files you can view already contain the fix. You can only read (text editor `view`, and \
-search_code); you cannot edit. Look at the code around the change before you decide.
+search_code) and compute contrast (check_contrast); you cannot edit. Look at the code around the change before you decide.
 
 Reject a fix only for a real problem:
 - Useless or wrong text: an accessible name or alt that does not tell a screen-reader user what \
@@ -59,7 +62,9 @@ invalid ARIA, a label pointing at the wrong id.
 - Ignoring the project's own pattern when one clearly exists (a translation function, an \
 existing visually-hidden class, a label prop on an Icon component).
 - Color: a much bigger change than needed to reach the required ratio, or a shared color \
-changed where that breaks other places.
+changed where that breaks other places. Never estimate a ratio: call check_contrast with the new \
+color and every background listed in the task. Its result is exact, so a color that reaches the \
+required ratio passes: don't reject it for being close to the limit.
 
 Approve fixes that are correct and reasonable, even if you would have written them differently. \
 Don't reject for style preferences. When you reject, the suggestion must be concrete \
@@ -78,7 +83,8 @@ def build_review_task(location: dict, issues: list[dict], diff: str, summary: st
             lines.append(f"   axe said: {_trim(' '.join(i['failure_summary'].split()), 300)}")
         if i.get("pages"):
             lines.append(f"   Pages: {', '.join(i['pages'][:3])}")
-    lines += ["", f"The fixer's own summary: {summary or '(none)'}", "",
+    lines += ["", *facts(issues, before=True)]
+    lines += [f"The fixer's own summary: {summary or '(none)'}", "",
               "The fix (already applied in the files you can view):", "```diff", diff.strip(), "```", "",
               "Review it, then call submit_review."]
     return "\n".join(lines)

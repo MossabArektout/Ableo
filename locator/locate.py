@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from .css import Rule, axe_colors, find_color_decl, parse_css
+from .css import Rule, axe_colors, find_color_decl, note_shared_colors, parse_css
 from .htmlinfo import HtmlElement, parse_element
 from .jsx import SourceElement, extract_elements, normalize_text
 from .frameworks import extra_deps, find_apps, page_files, stop_files
@@ -666,6 +666,7 @@ def locate(report: dict[str, Any], repo: Path, index: RepoIndex | None = None,
             ignored.append(issue)
         else:
             kept.append(issue)
+    note_shared_colors(kept)
     out["issues"] = kept
     out["ignored"] = ignored
 
